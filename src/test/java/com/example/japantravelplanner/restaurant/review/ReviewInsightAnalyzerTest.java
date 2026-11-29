@@ -311,6 +311,24 @@ class ReviewInsightAnalyzerTest {
     }
 
     @Test
+    void 같은_호출에서_리뷰에_실제로_나온_메뉴만_많이_나온_순으로() {
+        List<String> texts = List.of("돈코츠 라멘이 진했고 교자도 맛있었어요", "교자 추천합니다. 차슈덮밥은 짰어요", "");
+        assertThat(ReviewInsightAnalyzer.menus(List.of("돈코츠 라멘", "교자", "교자", "트러플 라멘", "차슈 덮밥", "밥"), texts))
+                .containsExactly(new ReviewInsightsDto.MenuMention("교자", 2),
+                        new ReviewInsightsDto.MenuMention("돈코츠 라멘", 1),
+                        new ReviewInsightsDto.MenuMention("차슈 덮밥", 1));   // 띄어쓰기 차이는 같게, 지어낸 "트러플 라멘"·한 글자 "밥"은 버림
+
+        when(client.generateJson(any(), anyString(), anyString(), anyMap(), anyInt(), anyDouble()))
+                .thenReturn(ai("{\"reviews\":[],\"menus\":[\"남자직원\",\"없는 메뉴\"]}"));
+        assertThat(analyzer.analyze(reviews()).menus()).extracting(ReviewInsightsDto.MenuMention::name).containsExactly("남자직원");
+    }
+
+    @Test
+    void 메뉴_칸이_없는_예전_응답도_읽는다() {
+        assertThat(parse("{\"reviews\":[]}").menus()).isEmpty();
+    }
+
+    @Test
     void AI가_실패하거나_형식이_틀리면_null() {
         when(client.generateJson(any(), anyString(), anyString(), anyMap(), anyInt(), anyDouble()))
                 .thenThrow(new AiServiceException("AI 응답을 받지 못했습니다.", null))

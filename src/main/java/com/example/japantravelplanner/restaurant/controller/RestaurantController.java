@@ -23,6 +23,14 @@ import java.util.List;
 @RequiredArgsConstructor
 public class RestaurantController {
 
+    private final com.example.japantravelplanner.place.PlaceSummaryService placeSummaryService;
+
+    /** 상세 첫 화면: 우리 데이터만 (Google 호출 없음, 로그인 없이). Google 리뷰·사진은 …/details 버튼으로 (11-29) */
+    @GetMapping("/api/restaurants/{restaurantId}/summary")
+    public com.example.japantravelplanner.place.PlaceSummary.RestaurantDto summary(@PathVariable Long restaurantId) {
+        return placeSummaryService.restaurant(restaurantId);
+    }
+
     private final RestaurantService restaurantService;
     private final RestaurantDetailService restaurantDetailService;
 

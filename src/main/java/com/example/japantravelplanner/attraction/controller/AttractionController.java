@@ -20,6 +20,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AttractionController {
 
+    private final com.example.japantravelplanner.place.PlaceSummaryService placeSummaryService;
+
+    /** 상세 첫 화면: 우리 데이터만 (Google 호출 없음, 로그인 없이). Google 리뷰·사진은 …/details 버튼으로 (11-29) */
+    @GetMapping("/api/attractions/{attractionId}/summary")
+    public com.example.japantravelplanner.place.PlaceSummary.AttractionDto summary(@PathVariable Long attractionId) {
+        return placeSummaryService.attraction(attractionId);
+    }
+
     private final AttractionService attractionService;
     private final AttractionDetailService attractionDetailService;
 

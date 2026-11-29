@@ -44,6 +44,10 @@ final class ReviewInsightPrompt {
             - DISCRIMINATION만은 위 조건(국적·외국인·한국인을 직접 언급)이 확실할 때만 올린다.
             - 한 리뷰에 같은 tag는 한 번만 쓴다. 해당하는 것이 없는 리뷰는 findings를 빈 배열로 둔다.
             - index는 <review index="…">의 숫자 그대로 쓴다. 모든 리뷰에 대해 하나씩 답한다.
+
+            [메뉴] menus에는 리뷰에서 먹었다·시켰다·추천한다고 쓴 메뉴 이름을 리뷰에 쓰인 글자 그대로 넣는다 (최대 5개, 많이 나온 것부터).
+            - 가게 이름, 음식 종류만 말한 것(라멘집, 고기), 물·밥처럼 기본으로 나오는 것은 넣지 않는다. 고쳐 쓰거나 번역하지 않는다.
+            - 메뉴 이야기가 없으면 빈 배열로 둔다.
             """;
 
     /** 리뷰 분석 응답의 JSON 스키마 (strict) */
@@ -67,8 +71,9 @@ final class ReviewInsightPrompt {
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
-        schema.put("properties", Map.of("reviews", Map.of("type", "array", "items", review)));
-        schema.put("required", List.of("reviews"));
+        schema.put("properties", Map.of("reviews", Map.of("type", "array", "items", review),
+                "menus", Map.of("type", "array", "items", Map.of("type", "string"))));
+        schema.put("required", List.of("reviews", "menus"));
         schema.put("additionalProperties", false);
 
         Map<String, Object> format = new LinkedHashMap<>();

@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class ReviewInsightAnalyzer {
 
-    static final int MAX_OUTPUT_TOKENS = 800;
+    static final int MAX_OUTPUT_TOKENS = 900;   // 메뉴 5개 몫 +100 (11-29)
     static final int MAX_EVIDENCE_LENGTH = 60;   // 프롬프트는 40자, 여유를 둔다
     /** 같은 리뷰면 같은 결과 (같은 리뷰를 두 번 불렀더니 한 번은 불친절을 찾고 한 번은 못 찾았다) */
     static final double TEMPERATURE = 0.0;
@@ -104,8 +104,9 @@ public class ReviewInsightAnalyzer {
         try {
             AiResult ai = future.get(props.getTimeoutSeconds(), TimeUnit.SECONDS);
             List<Item> items = new ArrayList<>(readItems(jsonMapper, ai.text()));
-            ReviewInsightsDto first = build(items, texts);
-            ReviewInsightsDto result = recheck(first, items, texts, deadline);
+            List<ReviewInsightsDto.MenuMention> menus = menus(readMenus(jsonMapper, ai.text()), texts);
+            ReviewInsightsDto first = build(items, texts).withMenus(menus);
+            ReviewInsightsDto result = recheck(first, items, texts, deadline).withMenus(menus);
             log.info("[ReviewInsight] 한국어 리뷰 {}개 분석 → 표시 {}건", result.analyzedReviewCount(), result.findings().size());
             return new Steps(first, result);
         } catch (InterruptedException e) {
@@ -201,6 +202,35 @@ public class ReviewInsightAnalyzer {
     /** AI 응답 → 화면용. 없는 리뷰 번호, 모르는 종류, 리뷰에 없는 근거, 같은 리뷰의 같은 종류 중복은 버린다 */
     static ReviewInsightsDto parse(JsonMapper mapper, String json, List<String> texts) {
         return build(readItems(mapper, json), texts);
+    }
+
+    /** 1차 응답 JSON → 메뉴 후보 */
+    static List<String> readMenus(JsonMapper mapper, String json) {
+        Result result = mapper.readValue(json, Result.class);
+        return result == null || result.menus() == null ? List.of() : result.menus();
+    }
+
+    static final int MAX_MENUS = 5;
+    static final int MAX_MENU_LENGTH = 30;
+
+    /**
+     * 메뉴 후보 → 화면용: 분석한 리뷰에 그 글자가 실제로 있는 것만(지어낸 메뉴 버림), 같은 이름 하나로, 나온 리뷰 수가 많은 순, 최대 5
+     */
+    static List<ReviewInsightsDto.MenuMention> menus(List<String> candidates, List<String> texts) {
+        List<ReviewInsightsDto.MenuMention> found = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String raw : candidates) {
+            if (raw == null) continue;
+            String name = raw.strip();
+            String key = squeeze(name);
+            if (key.length() < 2 || name.length() > MAX_MENU_LENGTH || !seen.add(key)) continue;
+            int count = (int) texts.stream().filter(t -> t != null && squeeze(t).contains(key)).count();
+            if (count > 0) found.add(new ReviewInsightsDto.MenuMention(name, count));
+        }
+        // 많이 나온 순 (같으면 AI 가 준 순서)
+        List<ReviewInsightsDto.MenuMention> sorted = new ArrayList<>(found);
+        sorted.sort((a, b) -> Integer.compare(b.reviewCount(), a.reviewCount()));
+        return List.copyOf(sorted.subList(0, Math.min(MAX_MENUS, sorted.size())));
     }
 
     /** 1차 응답 JSON → 리뷰별 후보 */
@@ -313,7 +343,7 @@ public class ReviewInsightAnalyzer {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Result(List<Item> reviews) {
+    record Result(List<Item> reviews, List<String> menus) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

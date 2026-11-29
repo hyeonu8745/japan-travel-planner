@@ -207,7 +207,7 @@ public class PlaceSearchService {
         return 2;
     }
 
-    static boolean isCafe(String genre) {
+    public static boolean isCafe(String genre) {
         return genre != null && (genre.contains("カフェ") || genre.contains("喫茶") || genre.contains("コーヒー") || genre.contains("카페"));
     }
 
@@ -226,7 +226,7 @@ public class PlaceSearchService {
     private static final String KO = "월화수목금토일";
 
     /** "TUE,WED" → "화요일, 수요일" (없으면 null) */
-    static String koreanDays(String codes) {
+    public static String koreanDays(String codes) {
         if (codes == null || codes.isBlank()) return null;
         List<String> out = new ArrayList<>();
         for (String c : codes.split(",")) {
@@ -239,7 +239,7 @@ public class PlaceSearchService {
     private static final Pattern STATION = Pattern.compile("([^\\s　「」]+駅)から([\\d,]+)m");
 
     /** 타베로그 "…別府駅から264m" → "別府駅 264m" (마지막 것) */
-    static String shortStation(String text) {
+    public static String shortStation(String text) {
         if (text == null) return null;
         Matcher m = STATION.matcher(text);
         String last = null;
@@ -247,7 +247,7 @@ public class PlaceSearchService {
         return last;
     }
 
-    static String cityLabel(String code) {
+    public static String cityLabel(String code) {
         return City.of(code).map(City::label).orElse(null);
     }
 }
