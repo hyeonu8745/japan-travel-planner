@@ -125,10 +125,11 @@ public class PosterService {
                 .sorted(java.util.Comparator.comparingInt(TripPosterPage::getPageNo))
                 .map(p -> new RenderJob(p.getPageNo(), p.getPrompt(), p.getSize())).toList();
         RenderJob first = pages.get(0);
-        CompletableFuture.supplyAsync(() -> render(tripId, posterId, first, null), executor)
+        // 사용량 기록이 그 사용자·여행으로 남게 문맥을 넘긴다 (11-29)
+        CompletableFuture.supplyAsync(com.example.japantravelplanner.usage.UsageContext.supplier(() -> render(tripId, posterId, first, null)), executor)
                 .thenCompose(reference -> CompletableFuture.allOf(pages.stream().skip(1)
-                        .map(job -> CompletableFuture.runAsync(() -> render(tripId, posterId, job,
-                                props.isReferenceFirstPage() ? reference : null), executor))
+                        .map(job -> CompletableFuture.runAsync(com.example.japantravelplanner.usage.UsageContext.runnable(() -> render(tripId, posterId, job,
+                                props.isReferenceFirstPage() ? reference : null)), executor))
                         .toArray(CompletableFuture[]::new)))
                 .whenComplete((r, e) -> finish(posterId));
         return get(userId, tripId);

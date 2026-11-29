@@ -31,6 +31,14 @@ public class OpenAiClient {
     private final RestClient restClient;
 
     /** 연결 5초, 응답은 설정한 시간까지 기다리는 HTTP 클라이언트를 만든다 */
+    // 사용량 기록 (11-29 비용 정책). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.usage.UsageRecorder usageRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageRecorder(com.example.japantravelplanner.usage.UsageRecorder usageRecorder) {
+        this.usageRecorder = usageRecorder;
+    }
+
     public OpenAiClient(OpenAiProperties properties) {
         this.properties = properties;
 
@@ -125,6 +133,7 @@ public class OpenAiClient {
                 model, response == null ? null : response.status(), elapsedMs,
                 inputTokens, outputTokens, reasoningTokens);
 
+        if (usageRecorder != null) usageRecorder.ai(model, inputTokens, outputTokens);
         if (text.isBlank()) {
             throw new AiServiceException("AI 응답이 비어 있습니다. 잠시 후 다시 시도해주세요.", null);
         }

@@ -27,6 +27,14 @@ public class GoogleRoutesClient {
     private final RestClient restClient;
 
     /** 연결 5초, 응답은 설정한 시간까지 기다리는 Routes API 클라이언트를 만든다 */
+    // 사용량 기록 (11-29 비용 정책). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.usage.UsageRecorder usageRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageRecorder(com.example.japantravelplanner.usage.UsageRecorder usageRecorder) {
+        this.usageRecorder = usageRecorder;
+    }
+
     public GoogleRoutesClient(GoogleProperties properties) {
         this.properties = properties;
 
@@ -59,6 +67,8 @@ public class GoogleRoutesClient {
         }
 
         MatrixElement[] response;
+        // 요금은 칸(출발 × 도착) 수만큼
+        if (usageRecorder != null) usageRecorder.call(com.example.japantravelplanner.usage.UsageKind.GOOGLE_ROUTES, mode.name(), origins.size() * destinations.size());
         try {
             response = restClient.post()
                     .uri("/distanceMatrix/v2:computeRouteMatrix")

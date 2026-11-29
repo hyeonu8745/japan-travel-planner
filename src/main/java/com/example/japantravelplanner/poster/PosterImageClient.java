@@ -28,6 +28,18 @@ public class PosterImageClient {
     private final RestClient restClient;
 
     /** OpenAI 이미지 API 클라이언트 (연결 10초, 응답은 설정한 시간까지. 그림 한 장에 수십 초) */
+    // 사용량 기록 (11-29 비용 정책). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.usage.UsageRecorder usageRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageRecorder(com.example.japantravelplanner.usage.UsageRecorder usageRecorder) {
+        this.usageRecorder = usageRecorder;
+    }
+
+    private void used(com.example.japantravelplanner.usage.UsageKind kind, String detail) {
+        if (usageRecorder != null) usageRecorder.call(kind, detail);
+    }
+
     public PosterImageClient(OpenAiProperties openAi, PosterProperties props, JsonMapper jsonMapper) {
         this.props = props;
         this.jsonMapper = jsonMapper;
@@ -57,6 +69,7 @@ public class PosterImageClient {
                     .body(body)
                     .retrieve().body(String.class);
             byte[] image = parse(jsonMapper, response);
+            used(com.example.japantravelplanner.usage.UsageKind.AI_IMAGE, props.getModel() + " " + props.getQuality());
             log.info("[Poster] 이미지 생성 {} {} {} → {}KB, {}ms", props.getModel(), size, props.getQuality(),
                     image.length / 1024, System.currentTimeMillis() - started);
             return image;
@@ -94,6 +107,7 @@ public class PosterImageClient {
                     .body(form)
                     .retrieve().body(String.class);
             byte[] image = parse(jsonMapper, response);
+            used(com.example.japantravelplanner.usage.UsageKind.AI_IMAGE, props.getModel() + " " + props.getQuality());
             log.info("[Poster] 이미지 생성(참고 이미지) {} {} {} → {}KB, {}ms", props.getModel(), size, props.getQuality(),
                     image.length / 1024, System.currentTimeMillis() - started);
             return image;

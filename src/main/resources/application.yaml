@@ -347,3 +347,25 @@ app:
 
   itinerary:
     daily-generation-limit: 5    # 여행당 24시간 동안 AI 일정 생성 횟수 (수정·되돌리기는 세지 않음)
+
+  places:
+    link-daily-limit: 30         # 구글 지도 링크로 장소 찾기 하루 상한 (사용자마다, 악용 막기)
+
+  policy:                        # 비용 정책 (11-29). 숫자는 상용화 때 요금제가 정해지면 바꾼다. 기록은 usage_events (V15)
+    record-usage: true           # AI·Google 호출과 상한 걸림을 기록 (관리자 페이지 사용량·비용)
+    zone: Asia/Seoul             # "하루"를 세는 시간대
+    chat-hourly-limit: 30        # 채팅 메시지 한 시간 상한 (사용자마다)
+    google-details-daily-limit: 60   # 장소 상세(리뷰·사진 목록) 하루 상한 (사용자마다, 0 이면 끔)
+    google-photo-daily-limit: 200    # 사진 하루 상한 (사용자마다, 0 이면 끔)
+    ai-prices:                   # 달러 / 100만 토큰 — 예상 비용 계산용. 실제 단가는 OpenAI 요금표로 확인해서 고칠 것
+      "[gpt-4o-mini]": { input: 0.15, output: 0.60 }
+      "[gpt-5.6-terra]": { input: 1.25, output: 10.0 }   # 확인 필요
+    prices:                      # 달러 / 1건 — Google 정가(무료 한도 빼기 전), 확인해서 고칠 것
+      AI_IMAGE: 0.06             # gpt-image medium 한 장 (확인 필요)
+      GOOGLE_DETAILS: 0.025      # Place Details Enterprise + Atmosphere (리뷰)
+      GOOGLE_PHOTO: 0.007        # Place Photos
+      GOOGLE_TEXT_SEARCH: 0.032  # Text Search Pro
+      GOOGLE_TEXT_SEARCH_RATING: 0.035   # Text Search Enterprise
+      GOOGLE_BASIC: 0.017        # Place Details Pro
+      GOOGLE_GEOCODE: 0.005      # Geocoding
+      GOOGLE_ROUTES: 0.005       # Route Matrix 한 칸

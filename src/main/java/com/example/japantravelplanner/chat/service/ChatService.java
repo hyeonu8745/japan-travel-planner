@@ -52,6 +52,17 @@ public class ChatService {
 
 
     private static final int HOURLY_MESSAGE_LIMIT = 30;
+    // 비용 정책 설정값 app.policy.chat-hourly-limit (11-29). 없으면(테스트) 30
+    private com.example.japantravelplanner.usage.UsagePolicy usagePolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsagePolicy(com.example.japantravelplanner.usage.UsagePolicy usagePolicy) {
+        this.usagePolicy = usagePolicy;
+    }
+
+    private int hourlyLimit() {
+        return usagePolicy == null ? HOURLY_MESSAGE_LIMIT : usagePolicy.getChatHourlyLimit();
+    }
     private static final int MAX_CONSTRAINTS = 30;
     private static final List<TripStatus> CHAT_ALLOWED_STATUSES = List.of(
             TripStatus.CONDITIONS_SET, TripStatus.PREFERENCE_GATHERING, TripStatus.READY_TO_GENERATE);
@@ -113,7 +124,7 @@ public class ChatService {
         Trip trip = TripAccess.owned(tripRepository, userId, tripId);
         long recentCount = chatMessageRepository.countByTripUserIdAndRoleAndCreatedAtAfter(
                 userId, ChatRole.USER, LocalDateTime.now().minusHours(1));
-        if (recentCount >= HOURLY_MESSAGE_LIMIT) {
+        if (recentCount >= hourlyLimit()) {
             throw new TooManyRequestsException("메시지를 너무 많이 보냈습니다. 잠시 후 다시 시도해주세요.");
         }
         return trip.getStatus();

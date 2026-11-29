@@ -37,6 +37,14 @@ import static com.example.japantravelplanner.attraction.service.PlaceContentMapp
 @RequiredArgsConstructor
 public class RestaurantDetailService {
 
+    // 하루 상한 (11-29 비용 정책). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.usage.UsageLimits usageLimits;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageLimits(com.example.japantravelplanner.usage.UsageLimits usageLimits) {
+        this.usageLimits = usageLimits;
+    }
+
     static final String NOT_FOUND_MESSAGE = "Google에서 이 식당을 찾지 못했어요. 폐업했거나 이름이 바뀌었을 수 있어요.";
     static final String CLOSED_MESSAGE = "Google에 폐업한 곳으로 표시된 식당이에요.";
     static final String UNCHECKED_MESSAGE = "지금은 Google 정보를 확인하지 못했어요. 잠시 후 다시 시도해주세요.";
@@ -50,6 +58,7 @@ public class RestaurantDetailService {
     /** 식당 상세: 아직 Google 과 맞춰 보지 않았으면 먼저 맞추고, 같은 가게를 찾았으면 Google 정보와 리뷰 분석을 붙인다 */
     public RestaurantDetailResponseDto details(Long restaurantId) {
         Restaurant restaurant = find(restaurantId);
+        if (usageLimits != null && !restaurant.isExcludedByGoogleMatch()) usageLimits.checkGoogleDetails();
         if (restaurant.getGoogleMatchStatus() == null) {
             matchService.verify(Set.of(restaurantId));
             restaurant = find(restaurantId);
@@ -88,6 +97,7 @@ public class RestaurantDetailService {
         PlaceContentMapper.requirePhotoOf(restaurant.getGooglePlaceId(), photoName);
         int width = PlaceContentMapper.photoWidth(maxWidthPx, googleProperties.getPhotoMaxWidthPx());
 
+        if (usageLimits != null) usageLimits.checkGooglePhoto();
         String uri = placesClient.photoUri(photoName, width)
                 .orElseThrow(() -> new NotFoundException("사진 정보가 만료됐어요. 식당 상세를 다시 불러와주세요."));
         return new PhotoUriResponseDto(uri);

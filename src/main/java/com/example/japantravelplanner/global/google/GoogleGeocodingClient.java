@@ -25,6 +25,14 @@ public class GoogleGeocodingClient {
     private final RestClient restClient;
 
     /** 연결 5초, 응답은 설정한 시간까지 기다리는 HTTP 클라이언트를 만든다 */
+    // 사용량 기록 (11-29 비용 정책). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.usage.UsageRecorder usageRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageRecorder(com.example.japantravelplanner.usage.UsageRecorder usageRecorder) {
+        this.usageRecorder = usageRecorder;
+    }
+
     public GoogleGeocodingClient(GoogleProperties properties) {
         this.properties = properties;
 
@@ -48,6 +56,7 @@ public class GoogleGeocodingClient {
         }
 
         GeocodeResponse response;
+        if (usageRecorder != null) usageRecorder.call(com.example.japantravelplanner.usage.UsageKind.GOOGLE_GEOCODE, null);
         try {
             response = restClient.get()
                     .uri(builder -> builder

@@ -74,8 +74,8 @@ public class KoreanNameTranslator {
         // 추론 모델은 추론에 쓴 토큰도 한도에 들어가서 넉넉하게
         int maxTokens = (200 + chunk.size() * OUTPUT_TOKENS_PER_NAME) * (advanced ? 4 : 1);
         AiModelTier tier = advanced ? AiModelTier.ADVANCED : AiModelTier.BASIC;
-        Future<AiResult> future = EXECUTOR.submit(() -> openAiClient.generateJson(tier,
-                KoreanNamePrompt.INSTRUCTIONS, input, KoreanNamePrompt.format(), maxTokens, 0.0));
+        Future<AiResult> future = EXECUTOR.submit(com.example.japantravelplanner.usage.UsageContext.callable(() -> openAiClient.generateJson(tier,
+                KoreanNamePrompt.INSTRUCTIONS, input, KoreanNamePrompt.format(), maxTokens, 0.0)));
         try {
             AiResult ai = future.get(timeoutSeconds, TimeUnit.SECONDS);
             Map<String, String> originals = new LinkedHashMap<>();

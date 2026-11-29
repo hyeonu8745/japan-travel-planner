@@ -25,6 +25,14 @@ import static com.example.japantravelplanner.attraction.service.PlaceContentMapp
 @RequiredArgsConstructor
 public class AttractionDetailService {
 
+    // 하루 상한 (11-29 비용 정책). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.usage.UsageLimits usageLimits;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageLimits(com.example.japantravelplanner.usage.UsageLimits usageLimits) {
+        this.usageLimits = usageLimits;
+    }
+
     static final int MAX_PHOTOS = PlaceContentMapper.MAX_PHOTOS;
     static final int MIN_PHOTO_WIDTH = PlaceContentMapper.MIN_PHOTO_WIDTH;
     static final int MAX_PHOTO_WIDTH = PlaceContentMapper.MAX_PHOTO_WIDTH;
@@ -38,6 +46,7 @@ public class AttractionDetailService {
     /** 관광지 상세: Google 장소 상세를 받아 화면용으로 바꾼다 (저장하지 않는다) */
     public AttractionDetailResponseDto details(Long attractionId) {
         Attraction attraction = findWithPlaceId(attractionId);
+        if (usageLimits != null) usageLimits.checkGoogleDetails();
         PlaceDetails place = placesClient.details(attraction.getPlaceId())
                 .orElseThrow(() -> new NotFoundException("Google에서 이 장소의 정보를 찾지 못했어요."));
 
@@ -56,6 +65,7 @@ public class AttractionDetailService {
         PlaceContentMapper.requirePhotoOf(attraction.getPlaceId(), photoName);
         int width = PlaceContentMapper.photoWidth(maxWidthPx, googleProperties.getPhotoMaxWidthPx());
 
+        if (usageLimits != null) usageLimits.checkGooglePhoto();
         String uri = placesClient.photoUri(photoName, width)
                 .orElseThrow(() -> new NotFoundException("사진 정보가 만료됐어요. 장소 상세를 다시 불러와주세요."));
         return new PhotoUriResponseDto(uri);

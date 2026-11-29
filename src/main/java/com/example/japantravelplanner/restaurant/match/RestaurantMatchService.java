@@ -94,7 +94,7 @@ public class RestaurantMatchService {
         Map<Long, Decision> result = new ConcurrentHashMap<>();
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (Target target : targets) {
-                executor.submit(() -> {
+                executor.submit(com.example.japantravelplanner.usage.UsageContext.runnable(() -> {
                     try {
                         List<SearchPlace> places = placesClient.searchText(target.query(), target.lat(), target.lng(),
                                 props.getSearchRadiusMeters(), props.getPageSize());
@@ -105,7 +105,7 @@ public class RestaurantMatchService {
                     } catch (RuntimeException e) {
                         log.warn("[Match] 식당 id={} 확인 실패, 이번에는 통과: {}", target.id(), e.getMessage());
                     }
-                });
+                }));
             }
         }   // close()가 모든 작업이 끝날 때까지 기다린다
         return result;

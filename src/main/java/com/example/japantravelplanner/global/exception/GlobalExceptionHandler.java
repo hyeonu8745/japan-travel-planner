@@ -20,6 +20,13 @@ import java.util.Objects;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    private com.example.japantravelplanner.usage.UsageRecorder usageRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageRecorder(com.example.japantravelplanner.usage.UsageRecorder usageRecorder) {
+        this.usageRecorder = usageRecorder;
+    }
+
     // 우리가 쓴 검증 문구 → 400 (문구 그대로)
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<Map<String, String>> handleBadRequest(BadRequestException e) {
@@ -91,6 +98,8 @@ public class GlobalExceptionHandler {
     // 호출 제한 초과 → 429
     @ExceptionHandler(TooManyRequestsException.class)
     public ResponseEntity<Map<String, String>> handleTooManyRequests(TooManyRequestsException e) {
+        // 상한에 걸린 기록 (11-29 비용 정책, 관리자 페이지에서 본다)
+        if (usageRecorder != null) usageRecorder.limitHit(e.getMessage());
         return error(HttpStatus.TOO_MANY_REQUESTS, e.getMessage(), "요청이 너무 많습니다.");
     }
 

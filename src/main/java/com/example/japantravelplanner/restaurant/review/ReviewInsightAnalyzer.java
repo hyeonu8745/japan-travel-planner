@@ -99,8 +99,8 @@ public class ReviewInsightAnalyzer {
 
         String input = buildInput(reviews);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(props.getTimeoutSeconds());
-        Future<AiResult> future = EXECUTOR.submit(() -> openAiClient.generateJson(AiModelTier.BASIC,
-                ReviewInsightPrompt.INSTRUCTIONS, input, ReviewInsightPrompt.format(), MAX_OUTPUT_TOKENS, TEMPERATURE));
+        Future<AiResult> future = EXECUTOR.submit(com.example.japantravelplanner.usage.UsageContext.callable(() -> openAiClient.generateJson(AiModelTier.BASIC,
+                ReviewInsightPrompt.INSTRUCTIONS, input, ReviewInsightPrompt.format(), MAX_OUTPUT_TOKENS, TEMPERATURE)));
         try {
             AiResult ai = future.get(props.getTimeoutSeconds(), TimeUnit.SECONDS);
             List<Item> items = new ArrayList<>(readItems(jsonMapper, ai.text()));
@@ -159,9 +159,9 @@ public class ReviewInsightAnalyzer {
             log.info("[ReviewInsight] 의심 문장 {}개, 남은 시간이 모자라 다시 묻지 않음", suspects.size());
             return first;
         }
-        Future<AiResult> future = EXECUTOR.submit(() -> openAiClient.generateJson(AiModelTier.BASIC,
+        Future<AiResult> future = EXECUTOR.submit(com.example.japantravelplanner.usage.UsageContext.callable(() -> openAiClient.generateJson(AiModelTier.BASIC,
                 ReviewRecheckPrompt.INSTRUCTIONS, ReviewRecheckPrompt.input(suspects), ReviewRecheckPrompt.format(),
-                RECHECK_OUTPUT_TOKENS, TEMPERATURE));
+                RECHECK_OUTPUT_TOKENS, TEMPERATURE)));
         try {
             AiResult ai = future.get(remainingMs, TimeUnit.MILLISECONDS);
             List<Item> confirmed = recheckItems(jsonMapper, ai.text(), suspects);

@@ -64,6 +64,18 @@ public class GooglePlacesClient {
     private final RestClient restClient;
 
     /** 연결 5초, 응답은 설정한 시간까지 기다리는 Places API (New) 클라이언트를 만든다 */
+    // 사용량 기록 (11-29 비용 정책). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.usage.UsageRecorder usageRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageRecorder(com.example.japantravelplanner.usage.UsageRecorder usageRecorder) {
+        this.usageRecorder = usageRecorder;
+    }
+
+    private void used(com.example.japantravelplanner.usage.UsageKind kind, String detail) {
+        if (usageRecorder != null) usageRecorder.call(kind, detail);
+    }
+
     public GooglePlacesClient(GoogleProperties properties) {
         this.properties = properties;
 
@@ -95,6 +107,7 @@ public class GooglePlacesClient {
 
     /** 장소 상세 한 건을 필요한 필드(fieldMask)만 받아온다. 없는 장소(404)면 빈 값, 그 밖의 실패는 ExternalApiException */
     private <T> Optional<T> fetchDetails(String placeId, String fieldMask, Class<T> type) {
+        used(com.example.japantravelplanner.usage.UsageKind.GOOGLE_DETAILS, type.getSimpleName());
         try {
             T details = restClient.get()
                     .uri(builder -> builder.path("/places/{placeId}")
@@ -123,6 +136,7 @@ public class GooglePlacesClient {
      * 이름이 만료됐거나 잘못됐으면 빈 값 (상세를 다시 불러서 새 이름을 받아야 한다)
      */
     public Optional<String> photoUri(String photoName, int maxWidthPx) {
+        used(com.example.japantravelplanner.usage.UsageKind.GOOGLE_PHOTO, null);
         try {
             PhotoMedia media = restClient.get()
                     // 사진 이름에는 '/'가 들어 있어서(places/…/photos/…) 템플릿 변수로 넣으면 %2F로 바뀐다.
@@ -176,6 +190,7 @@ public class GooglePlacesClient {
                 "locationBias", Map.of("circle", Map.of(
                         "center", Map.of("latitude", lat, "longitude", lng),
                         "radius", radiusMeters)));
+        used(SEARCH_RATING_FIELD_MASK.equals(fieldMask) ? com.example.japantravelplanner.usage.UsageKind.GOOGLE_TEXT_SEARCH_RATING : com.example.japantravelplanner.usage.UsageKind.GOOGLE_TEXT_SEARCH, null);
         try {
             SearchResponse response = restClient.post()
                     .uri("/places:searchText")
@@ -200,6 +215,7 @@ public class GooglePlacesClient {
 
     /** 링크의 장소 id → 확인에 필요한 기본 정보 (일본어 이름: 민감 장소·우리 데이터와 비교). 없는 장소면 빈 값 */
     public Optional<BasicPlace> basics(String placeId) {
+        used(com.example.japantravelplanner.usage.UsageKind.GOOGLE_BASIC, null);
         try {
             BasicPlace place = restClient.get()
                     .uri(builder -> builder.path("/places/{placeId}").queryParam("languageCode", SEARCH_LANGUAGE).build(placeId))
@@ -227,6 +243,7 @@ public class GooglePlacesClient {
             body.put("locationBias", Map.of("circle", Map.of(
                     "center", Map.of("latitude", lat, "longitude", lng), "radius", 300.0)));
         }
+        used(com.example.japantravelplanner.usage.UsageKind.GOOGLE_TEXT_SEARCH, "link");
         try {
             BasicSearch response = restClient.post()
                     .uri("/places:searchText")
