@@ -93,8 +93,8 @@ public class BudgetSummaryService {
             }
             // 일정에 식당이 없는 끼니: 당일치기 날 숙소 도시 저녁, 테마파크 안 점심 → 다른 날 평균 (11-22)
             List<BudgetSummaryDto.MealDto> estimated = new ArrayList<>();
-            if (DayTrips.routeOf(trip, day.getZone()).isPresent() && !has(day, StopType.DINNER) && dinnerAverage != null) {
-                estimated.add(new BudgetSummaryDto.MealDto(StopType.DINNER, trip.getBaseCity().label() + "에서 저녁 (예상)",
+            if (DayTrips.routeOf(trip, day.getZone(), day.getDate()).isPresent() && !has(day, StopType.DINNER) && dinnerAverage != null) {
+                estimated.add(new BudgetSummaryDto.MealDto(StopType.DINNER, DayTrips.baseOn(trip, day.getDate()).label() + "에서 저녁 (예상)",
                         null, "다른 날 저녁 평균", dinnerAverage[0], dinnerAverage[1], true));
             }
             if (day.getWarnings().contains(FullDayParks.NOTE) && !has(day, StopType.LUNCH) && lunchAverage != null) {

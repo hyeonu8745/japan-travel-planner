@@ -482,7 +482,7 @@ public class ItineraryAttractionEditService {
         TravelOptions options = TravelOptions.of(trip, ItineraryPlanner.constraintsOf(preference), travelProperties);
         Point hotelLocation = accommodationLocator.locate(trip);
         // 당일치기 날은 그 도시 도착역이 출발·도착 지점 (11-22)
-        TravelPoint hotel = DayTrips.startPoint(trip, day.getZone(), TravelPoint.of(trip.getAccommodationName(), hotelLocation));
+        TravelPoint hotel = DayTrips.startPoint(trip, day.getZone(), day.getDate(), TravelPoint.of(trip.getAccommodationName(), hotelLocation));
 
         List<ItineraryStop> stops = day.getStops();
         int index = stops.indexOf(stop);

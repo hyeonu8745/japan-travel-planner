@@ -307,7 +307,7 @@ public class ItineraryEditService {
         for (ItineraryDay day : latest.getDays()) {
             boolean edited = day.getDayNumber() == target.day().getDayNumber();
             next.addDay(edited
-                    ? retimedDay(day, stop, chosen, repeated, DayTrips.startPoint(target.trip(), day.getZone(), hotel), target.options())
+                    ? retimedDay(day, stop, chosen, repeated, DayTrips.startPoint(target.trip(), day.getZone(), day.getDate(), hotel), target.options())
                     : DayCopies.copyDay(day, repeated));
         }
 
@@ -393,7 +393,7 @@ public class ItineraryEditService {
 
         Itinerary next = ItineraryVersions.next(trip, latest, ItinerarySource.EDITED, changeNote);
         for (ItineraryDay day : latest.getDays()) {
-            next.addDay(retimedDay(day, null, null, Map.of(), DayTrips.startPoint(trip, day.getZone(), hotel), options));
+            next.addDay(retimedDay(day, null, null, Map.of(), DayTrips.startPoint(trip, day.getZone(), day.getDate(), hotel), options));
         }
 
         versions.save(next);
@@ -515,7 +515,7 @@ public class ItineraryEditService {
             anchor = TravelPoint.of(target.stop());
         }
         TravelPoint previous = before != null ? before
-                : DayTrips.startPoint(target.trip(), target.day().getZone(), hotelPoint(target.trip()));
+                : DayTrips.startPoint(target.trip(), target.day().getZone(), target.day().getDate(), hotelPoint(target.trip()));
 
         List<RestaurantCandidate> found = meal == Meal.CAFE
                 ? restaurantFinder.findCafe(anchor.lat(), anchor.lng(), target.filter(), excludedIds(target),

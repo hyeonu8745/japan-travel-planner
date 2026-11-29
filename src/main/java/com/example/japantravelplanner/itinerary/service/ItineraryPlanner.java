@@ -45,6 +45,7 @@ import java.util.Set;
  */
 @Component
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class ItineraryPlanner {
 
     private static final double DEFAULT_FOOD_RATIO = 0.4;
@@ -81,6 +82,96 @@ public class ItineraryPlanner {
 
     /** @param krwPerYen 이번 생성에 쓸 환율 (null이면 설정 고정값) */
     public Result plan(Trip trip, TripPreference preference, Point hotel, Double krwPerYen) {
+        return plan(trip, preference, hotel, krwPerYen, null, null);
+    }
+
+    /** 숙소를 옮기지 않는 하루의 끝 제한 없음 (숙소를 옮기기 전 마지막 날은 비행기 시각이 없다) */
+    static final int NO_END_LIMIT = 24 * 60;
+
+    /**
+     * 숙소 여러 곳 (11-29): 숙소마다 짧은 여행처럼 계산해서 이어 붙인다.
+     * - 숙소 i 의 날 = 체크인 날(옮기는 날) ~ 체크아웃 전날 (첫 숙소는 여행 시작일부터, 마지막 숙소는 종료일까지)
+     * - 옮기는 날은 10:00 체크아웃 → 이동 → 짐 맡기기 뒤에 시작 (StayDays.moveArrival), 그날 안내 한 줄
+     * - 앞 숙소에서 들어간 관광지·식당은 뒤 숙소 계산에서 뺀다 (오사카 숙소 교토 당일치기 + 교토 숙소에서 같은 곳이 또 나오지 않게)
+     * - 도착 공항은 첫 숙소, 출발 공항은 마지막 숙소. 당일치기 도시는 숙소마다. 예산은 날 수로 나눈다
+     *
+     * @param hotels 숙소마다 좌표 (trip.getStays() 와 같은 순서)
+     */
+    public Result planStays(Trip trip, TripPreference preference, List<Point> hotels, Double krwPerYen) {
+        List<com.example.japantravelplanner.trip.entity.TripStay> stays = trip.getStays();
+        int totalDays = daysOf(trip);
+        Set<Long> usedAttractions = new HashSet<>();
+        Set<Long> usedRestaurants = new HashSet<>();
+        List<ScheduledDay> days = new ArrayList<>();
+        List<DayWindow> windows = new ArrayList<>();
+        Result first = null;
+        int offset = 0;
+        for (int i = 0; i < stays.size(); i++) {
+            var stay = stays.get(i);
+            boolean isFirst = i == 0, isLast = i == stays.size() - 1;
+            java.time.LocalDate from = isFirst ? trip.getStartDate() : stay.getCheckIn();
+            java.time.LocalDate to = isLast ? trip.getEndDate() : stay.getCheckOut().minusDays(1);
+            if (to.isBefore(from)) continue;
+            Trip segment = segment(trip, stay, hotels.get(i), from, to, isFirst, isLast, usedAttractions, usedRestaurants, totalDays);
+            Integer start = isFirst ? null : com.example.japantravelplanner.itinerary.planner.StayDays.moveArrival(stays.get(i - 1), stay);
+            Integer end = isLast ? null : NO_END_LIMIT;
+            Result r = plan(segment, preference, hotels.get(i), krwPerYen, start, end);
+            if (first == null) first = r;
+            for (int d = 0; d < r.days().size(); d++) {
+                ScheduledDay day = r.days().get(d);
+                List<String> warnings = new ArrayList<>(day.warnings());
+                if (!isFirst && d == 0) {
+                    warnings.add(0, com.example.japantravelplanner.itinerary.planner.StayDays.moveNote(stays.get(i - 1), stay));
+                }
+                days.add(new ScheduledDay(day.dayNumber() + offset, day.date(), day.zone(), day.stops(), day.dropped(),
+                        List.copyOf(warnings)));
+                for (ScheduledStop stop : day.stops()) {
+                    if (stop.attraction() != null) usedAttractions.add(stop.attraction().attraction().getId());
+                    if (stop.meal() != null && stop.meal().found()) usedRestaurants.add(stop.meal().chosen().restaurant().getId());
+                }
+            }
+            windows.addAll(r.windows());
+            offset += r.days().size();
+            log.info("[Itinerary] 숙소 {}/{} {} {}~{} → {}일", i + 1, stays.size(), stay.getCity(), from, to, r.days().size());
+        }
+        if (first == null) throw new IllegalStateException("숙소 일정이 비어 있습니다.");
+        return new Result(first.options(), first.nightView(), first.budget(), days, windows);
+    }
+
+    /** 숙소 하나 구간을 숙소 하나 여행처럼 (저장하지 않는 복사본) */
+    static Trip segment(Trip trip, com.example.japantravelplanner.trip.entity.TripStay stay, Point hotel,
+                        java.time.LocalDate from, java.time.LocalDate to, boolean isFirst, boolean isLast,
+                        Set<Long> usedAttractions, Set<Long> usedRestaurants, int totalDays) {
+        int segDays = (int) java.time.temporal.ChronoUnit.DAYS.between(from, to) + 1;
+        Set<Long> excluded = new HashSet<>(trip.excludedRestaurants());
+        excluded.addAll(usedRestaurants);
+        var taste = trip.tasteOrNone();
+        Set<Long> visited = new java.util.LinkedHashSet<>(taste.visitedIds());
+        visited.addAll(usedAttractions);
+        Trip.TripBuilder b = trip.toBuilder()
+                .startDate(from).endDate(to)
+                .budget(trip.getBudget() == null ? null : (int) Math.round(trip.getBudget() * (double) segDays / totalDays))
+                .accommodationName(stay.getName())
+                .accommodationAddress(stay.getAddress() == null ? stay.getName() : stay.getAddress())
+                .accommodationLocation(hotel)
+                .baseCity(stay.getCity()).region(stay.getCity().region())
+                .dayTripCities(new ArrayList<>(stay.getDayTripCities()))
+                .stays(new ArrayList<>())
+                .interests(trip.getInterests() == null ? new ArrayList<>() : new ArrayList<>(trip.getInterests()))
+                .excludedRestaurantIds(excluded)
+                // 다녀온 곳 칸은 길이 제한이 있어 앞 숙소에서 쓴 곳은 그대로 이어 붙인다 (저장하지 않는 복사본)
+                .taste(taste.toBuilder().visited(visited.isEmpty() ? null : visited.stream().map(String::valueOf)
+                        .collect(java.util.stream.Collectors.joining(","))).build());
+        if (!isFirst) b.arrivalAirport(null).arrivalFlightTime(null);
+        if (!isLast) b.departureAirport(null).departureFlightTime(null);
+        return b.build();
+    }
+
+    /**
+     * @param firstStart 첫날 시작 시각(분)을 정해서 줄 때 (숙소를 옮기는 날). null 이면 비행기·대화 도착 시각
+     * @param lastEnd    마지막 날 끝 시각(분)을 정해서 줄 때 (다음 숙소로 옮기기 전 날). null 이면 비행기·대화 출발 시각
+     */
+    Result plan(Trip trip, TripPreference preference, Point hotel, Double krwPerYen, Integer firstStart, Integer lastEnd) {
         List<PreferenceConstraint> constraints = constraintsOf(preference);
         List<Interest> interests = interestsOf(trip);
         boolean nightView = nightViewOf(trip, interests);
@@ -96,10 +187,11 @@ public class ItineraryPlanner {
         FoodFilter filter = foodFilterResolver.resolveFor(constraints, trip);
         MealHistory history = new MealHistory(trip.excludedRestaurants());   // 사용자가 바꾼 식당은 다시 넣지 않는다
 
-        Zones planned = planZones(trip, constraints, hotel, options.compact());
+        Zones planned = planZones(trip, constraints, hotel, options.compact(), lastEnd != null);
         List<DayZone> zones = planned.days();
-        Integer flightStart = AirportPlan.firstDayStart(trip);   // 비행기 시각이 있으면 공항 이동까지 계산
-        Integer flightEnd = AirportPlan.lastDayEnd(trip);
+        // 비행기 시각이 있으면 공항 이동까지 계산. 숙소를 옮기는 구간은 정해서 준 시각 (11-29)
+        Integer flightStart = firstStart != null ? firstStart : AirportPlan.firstDayStart(trip);
+        Integer flightEnd = lastEnd != null ? lastEnd : AirportPlan.lastDayEnd(trip);
         List<DayWindow> windows = new ArrayList<>();
         for (DayZone day : zones) {
             DayWindow window = DayWindow.of(day.dayNumber() == 1, day.dayNumber() == days,
@@ -289,7 +381,7 @@ public class ItineraryPlanner {
     /** 날짜별 지역과 관광지 후보 (②③ 단계) */
     public List<DayZone> planZones(Trip trip, List<PreferenceConstraint> constraints, Point hotel) {
         boolean compact = TravelOptions.of(trip, constraints, travelProperties).compact();
-        return planZones(trip, constraints, hotel, compact).days();
+        return planZones(trip, constraints, hotel, compact, false).days();
     }
 
     /**
@@ -297,7 +389,8 @@ public class ItineraryPlanner {
      * 숙소 도시 날은 지금까지처럼 한 번에 배정하고(첫날·마지막 날 숙소 근처 규칙 그대로),
      * 당일치기 날은 그 도시 관광지로 하루짜리 배정을 따로 해서 그 날 번호에 끼운다 (도착역을 숙소처럼 본다)
      */
-    private Zones planZones(Trip trip, List<PreferenceConstraint> constraints, Point hotel, boolean compact) {
+    /** @param lastDayFree 마지막 날이 떠나는 날이 아님 (다음 숙소로 옮기기 전 날, 11-29) → 당일치기를 넣을 수 있다 */
+    private Zones planZones(Trip trip, List<PreferenceConstraint> constraints, Point hotel, boolean compact, boolean lastDayFree) {
         List<com.example.japantravelplanner.attraction.entity.Attraction> all = attractionRepository.findAll();
         List<Interest> interests = interestsOf(trip);
         java.util.Set<Wish> wishes = Wish.from(constraints);
@@ -306,7 +399,7 @@ public class ItineraryPlanner {
         int perDay = trip.getTravelPace().attractionsPerDay();
         double range = dayZonePlanner.rangeMeters(compact, trip.getTransportMode() == TransportMode.RENTAL_CAR);
 
-        DayTrips.Assignment assignment = DayTrips.assign(trip, days);
+        DayTrips.Assignment assignment = DayTrips.assign(trip, days, lastDayFree);
         Map<City, List<ScoredAttraction>> byCity = new java.util.EnumMap<>(City.class);
         for (City city : assignment.byDay().values()) {
             byCity.put(city, scorer.score(all, interests, wishes, city, trip.tasteOrNone()));

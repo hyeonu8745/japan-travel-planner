@@ -357,21 +357,26 @@ public record ItineraryResponseDto(
         if (trip == null) return List.of();
         List<AirportPlan.Step> steps = new java.util.ArrayList<>();
         if (day.getDayNumber() == 1) steps.addAll(AirportPlan.arrivalSteps(trip));
+        // 숙소를 옮기는 날 (11-29): 체크아웃 → 이동 → 새 숙소에 짐 맡기기
+        steps.addAll(com.example.japantravelplanner.itinerary.planner.StayDays.moveSteps(trip, day.getDate()));
         if (day.getDayNumber() == lastDay) steps.addAll(AirportPlan.departureSteps(trip, day.getWindowStart()));
         // 당일치기 날: 숙소 → 역 → 그 도시 / 마지막 장소 → 역 → 숙소 (11-22)
         java.time.LocalTime lastDeparture = day.getStops().stream()
                 .max(java.util.Comparator.comparingInt(ItineraryStop::getStopOrder))
                 .map(ItineraryStop::getDepartureTime).orElse(day.getWindowEnd());
-        steps.addAll(com.example.japantravelplanner.itinerary.planner.DayTrips.steps(trip, day.getZone(), day.getWindowStart(), lastDeparture));
-        var dayTrip = com.example.japantravelplanner.itinerary.planner.DayTrips.routeOf(trip, day.getZone());
-        org.locationtech.jts.geom.Point hotel = trip.getAccommodationLocation();
+        steps.addAll(com.example.japantravelplanner.itinerary.planner.DayTrips.steps(trip, day.getZone(), day.getDate(),
+                day.getWindowStart(), lastDeparture));
+        var dayTrip = com.example.japantravelplanner.itinerary.planner.DayTrips.routeOf(trip, day.getZone(), day.getDate());
+        org.locationtech.jts.geom.Point hotel = com.example.japantravelplanner.itinerary.planner.StayDays.stayOn(trip, day.getDate())
+                .map(com.example.japantravelplanner.trip.entity.TripStay::getLocation)
+                .orElse(trip.getAccommodationLocation());
         return steps.stream().map(st -> {
             if (dayTrip.isEmpty() || hotel == null
                     || !(st.kind().equals("DAY_TRIP_GO") || st.kind().equals("DAY_TRIP_BACK"))) {
                 return new TransferDto(st.time(), st.kind(), st.label(), st.position());
             }
             // 숙소 ↔ 숙소 도시 출발역 (예: 난바 숙소 → 오사카역). 그 도시 도착역 → 첫 장소는 첫 항목의 이동에 이미 나온다
-            var station = dayTrip.get().stationOf(trip.getBaseCity());
+            var station = dayTrip.get().stationOf(com.example.japantravelplanner.itinerary.planner.DayTrips.baseOn(trip, day.getDate()));
             boolean go = st.kind().equals("DAY_TRIP_GO");
             double fromLat = go ? hotel.getY() : station.lat(), fromLng = go ? hotel.getX() : station.lng();
             double toLat = go ? station.lat() : hotel.getY(), toLng = go ? station.lng() : hotel.getX();
@@ -389,7 +394,7 @@ public record ItineraryResponseDto(
         Map<ItineraryStop, TravelDto> result = new java.util.IdentityHashMap<>();
         com.example.japantravelplanner.itinerary.travel.TravelPoint previous = null;
         if (trip != null && trip.getAccommodationLocation() != null) {
-            previous = com.example.japantravelplanner.itinerary.planner.DayTrips.startPoint(trip, day.getZone(),
+            previous = com.example.japantravelplanner.itinerary.planner.DayTrips.startPoint(trip, day.getZone(), day.getDate(),
                     com.example.japantravelplanner.itinerary.travel.TravelPoint.of(trip.getAccommodationName(), trip.getAccommodationLocation()));
         }
         List<ItineraryStop> ordered = day.getStops().stream()

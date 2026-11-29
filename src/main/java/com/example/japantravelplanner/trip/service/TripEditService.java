@@ -112,8 +112,9 @@ public class TripEditService {
     /** ① 조건 저장 (트랜잭션): 바뀐 항목 판단, 날짜가 바뀌면 제목을 다시, 숙소 주소가 바뀌면 좌표를 지우고, 일정이 있고 영향이 있으면 상태 변경 */
     private Saved save(Long userId, Long tripId, TripRequestDto request) {
         Trip trip = TripAccess.owned(tripRepository, userId, tripId);
-        TripPlaces places = TripPlaces.resolve(request, trip.getBaseCity(), trip.getDayTripCities());
-        TripChange change = TripChange.between(trip, request, places);
+        TripStays.Prepared prepared = TripStays.prepare(request, trip);
+        TripPlaces places = prepared.places();
+        TripChange change = TripChange.between(trip, request, places, prepared.stays());
         boolean hasItinerary = itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(tripId).isPresent();
         boolean wasAwaiting = trip.isAwaitingConfirmation();   // 완성 전이었는지 (시각만 다시 계산하면 그대로 둔다)
 
@@ -138,6 +139,10 @@ public class TripEditService {
         trip.setTransportMode(request.getTransportMode());
         if (request.getTransitPreference() != null) trip.setTransitPreference(request.getTransitPreference());
         if (request.getTaste() != null) trip.setTaste(request.getTaste().toEntity());
+        if (change.changed("stays")) {
+            trip.getStays().clear();
+            trip.getStays().addAll(prepared.stays());
+        }
         trip.setAccommodationName(request.getAccommodationName());
         trip.setAccommodationAddress(request.getAccommodationAddress());
         trip.setArrivalAirport(Airport.normalize(request.getArrivalAirport()));

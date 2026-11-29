@@ -23,7 +23,7 @@ import java.util.stream.Collectors;
  */
 @Embeddable
 @Getter
-@Builder
+@Builder(toBuilder = true)
 @EqualsAndHashCode
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @AllArgsConstructor

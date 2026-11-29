@@ -51,7 +51,7 @@ public final class AirportPlan {
 
     /** 마지막 날 숙소를 떠나야 하는 시각(분) = 출발 − 공항 도착 여유 − 공항까지 이동 */
     private static int leaveHotel(Trip trip, Airport a) {
-        return minutes(trip.getDepartureFlightTime()) - a.beforeDepartureMinutes() - a.transferMinutes(trip.getBaseCity());
+        return minutes(trip.getDepartureFlightTime()) - a.beforeDepartureMinutes() - a.transferMinutes(trip.departureCity());
     }
 
     /** 첫날 일정표 앞에 붙는 공항 → 숙소 단계 */
@@ -83,7 +83,7 @@ public final class AirportPlan {
             steps.add(new Step(time(checkout), "CHECKOUT", "숙소 체크아웃 · 짐 맡기기", "BEFORE"));
             steps.add(new Step(time(pickup), "HOTEL_PICKUP", "숙소에서 짐 찾기", "AFTER"));
             steps.add(new Step(time(leave), "HOTEL_TO_AIRPORT",
-                    "숙소 → " + a.label() + " (대중교통 약 " + a.transferMinutes(trip.getBaseCity()) + "분)", "AFTER"));
+                    "숙소 → " + a.label() + " (대중교통 약 " + a.transferMinutes(trip.departureCity()) + "분)", "AFTER"));
             steps.add(new Step(trip.getDepartureFlightTime(), "FLIGHT_DEPARTURE",
                     "비행기 출발 (공항에는 " + hours(a.beforeDepartureMinutes()) + " 전 도착, 면세품 환급 세관 확인 시간 포함)", "AFTER"));
         });

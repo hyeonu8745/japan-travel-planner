@@ -29,7 +29,7 @@ public record TripChange(Impact impact, List<String> fields) {
     private static final Set<String> REGENERATE_FIELDS = Set.of(
             "startDate", "endDate", "travelers", "budget", "travelPace", "interests", "allergies",
             "arrivalAirport", "arrivalFlightTime", "departureAirport", "departureFlightTime",
-            "baseCity", "dayTripCities", "taste");
+            "baseCity", "dayTripCities", "taste", "stays");
 
     /** 시각만 다시 계산하면 되는 항목 */
     private static final Set<String> RETIME_FIELDS = Set.of(
@@ -44,6 +44,12 @@ public record TripChange(Impact impact, List<String> fields) {
      * @param places 요청으로 정한 기준 도시·당일치기 도시 (TripPlaces.resolve). 도시나 당일치기 도시가 바뀌면 새로 만든다 (11-22)
      */
     public static TripChange between(Trip trip, TripRequestDto request, TripPlaces places) {
+        return between(trip, request, places, trip.getStays() == null ? List.of() : trip.getStays());
+    }
+
+    /** @param stays 요청으로 정한 숙소 목록 (TripStays.prepare, 숙소 하나면 빈 목록). 바뀌면 새로 만든다 (11-29) */
+    public static TripChange between(Trip trip, TripRequestDto request, TripPlaces places,
+                                     List<com.example.japantravelplanner.trip.entity.TripStay> stays) {
         List<String> fields = new ArrayList<>();
         check(fields, "startDate", trip.getStartDate(), request.getStartDate());
         check(fields, "endDate", trip.getEndDate(), request.getEndDate());
@@ -70,6 +76,7 @@ public record TripChange(Impact impact, List<String> fields) {
         check(fields, "departureFlightTime", trip.getDepartureFlightTime(), request.getDepartureFlightTime());
         check(fields, "baseCity", trip.getBaseCity(), places.city());
         check(fields, "dayTripCities", List.copyOf(trip.getDayTripCities()), List.copyOf(places.dayTrips()));
+        check(fields, "stays", trip.getStays() == null ? List.of() : List.copyOf(trip.getStays()), List.copyOf(stays));
 
         Impact impact = Impact.NONE;
         if (fields.stream().anyMatch(REGENERATE_FIELDS::contains)) {
@@ -104,6 +111,7 @@ public record TripChange(Impact impact, List<String> fields) {
             case "transportMode" -> "이동수단";
             case "transitPreference" -> "대중교통 우선";
             case "taste" -> "취향";
+            case "stays" -> "숙소 일정";
             case "accommodationName" -> "숙소 이름";
             case "accommodationAddress" -> "숙소 주소";
             case "arrivalAirport" -> "도착 공항";

@@ -54,6 +54,14 @@ public class TripRequestDto {
     @NotNull(message = "이동수단을 선택해주세요.")
     private TransportMode transportMode;
 
+    /**
+     * 숙소 여러 곳 (선택, 11-29). 2~3곳이면 숙소를 옮기는 여행, 비우거나 1곳이면 예전처럼 accommodationName·Address 하나.
+     * 고칠 때 비우면(null) 지금 숙소 목록 그대로, 빈 배열이면 숙소 하나로
+     */
+    @jakarta.validation.Valid
+    @Size(max = 3, message = "숙소는 3곳까지 넣을 수 있어요.")
+    private List<StayDto> stays;
+
     /** 취향 (선택, 11-29). 고칠 때 비우면(null) 그대로 */
     @jakarta.validation.Valid
     private TasteDto taste;

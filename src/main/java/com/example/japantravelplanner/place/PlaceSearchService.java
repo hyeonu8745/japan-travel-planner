@@ -123,6 +123,10 @@ public class PlaceSearchService {
 
     /** 여행 권역의 도시 (예전 여행은 기준 도시) */
     public static List<String> cities(Trip trip) {
+        if (trip.hasManyStays()) {   // 숙소 여러 곳 (11-29): 숙소가 있는 권역 모두
+            return trip.getStays().stream().map(s -> s.getCity().region()).distinct()
+                    .flatMap(r -> City.inRegion(r).stream()).map(City::name).distinct().toList();
+        }
         List<City> inRegion = trip.getRegion() == null ? List.of() : City.inRegion(trip.getRegion());
         if (inRegion.isEmpty()) return List.of((trip.getBaseCity() == null ? City.TOKYO : trip.getBaseCity()).name());
         return inRegion.stream().map(City::name).toList();

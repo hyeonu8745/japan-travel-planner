@@ -25,7 +25,7 @@ import java.util.List;
         "travelPace", "interests", "transportMode", "accommodationName",
         "accommodationAddress", "allergies", "mobilityConstraints",
         "arrivalAirport", "arrivalFlightTime", "departureAirport", "departureFlightTime",
-        "region", "regionLabel", "baseCity", "baseCityLabel", "dayTripCities", "transitPreference", "taste"
+        "region", "regionLabel", "baseCity", "baseCityLabel", "dayTripCities", "transitPreference", "taste", "stays"
 })
 public class TripResponseDto {
     private Long id;
@@ -57,6 +57,37 @@ public class TripResponseDto {
     private List<DayTripCityDto> dayTripCities;
     /** 취향 (11-29, 고르지 않은 칸은 기본값) */
     private TasteDto taste;
+    /** 숙소 여러 곳 (11-29). 숙소 하나 여행이면 빈 배열 */
+    private List<StayResponseDto> stays;
+
+    /**
+     * 숙소 하나
+     * @param moveIn 앞 숙소에서 이 숙소로 옮기는 길 (첫 숙소·같은 도시면 null)
+     */
+    public record StayResponseDto(String name, String address, String city, String cityLabel,
+                                  java.time.LocalDate checkIn, java.time.LocalDate checkOut, long nights,
+                                  List<DayTripCityDto> dayTripCities, MoveDto moveIn) {
+    }
+
+    /** 숙소를 옮기는 길 (역 ↔ 역 편도, 1인). verified=false 면 "운임 확인 중" 표시 */
+    public record MoveDto(String fromStation, String toStation, int minutes, int fareYen, String label, boolean verified) {
+    }
+
+    static List<StayResponseDto> staysOf(Trip trip) {
+        if (trip.getStays() == null || trip.getStays().size() < 2) return List.of();
+        List<StayResponseDto> result = new java.util.ArrayList<>();
+        City prev = null;
+        for (var s : trip.getStays()) {
+            City from = prev;
+            MoveDto move = from == null ? null : com.example.japantravelplanner.trip.region.MoveRoute.between(from, s.getCity())
+                    .map(l -> new MoveDto(l.from().name(), l.to().name(), l.minutes(), l.fareYen(), l.label(), l.verified()))
+                    .orElse(null);
+            result.add(new StayResponseDto(s.getName(), s.getAddress(), s.getCity().name(), s.getCity().label(),
+                    s.getCheckIn(), s.getCheckOut(), s.nights(), dayTripsOf(s.getCity(), s.getDayTripCities()), move));
+            prev = s.getCity();
+        }
+        return result;
+    }
 
     /**
      * 당일치기 도시 하나 (숙소 도시에서 가는 방법)
@@ -100,6 +131,7 @@ public class TripResponseDto {
                 .baseCityLabel(trip.getBaseCity().label())
                 .dayTripCities(dayTripsOf(trip.getBaseCity(), trip.getDayTripCities()))
                 .taste(TasteDto.from(trip.getTaste()))
+                .stays(staysOf(trip))
                 .build();
     }
 

@@ -168,8 +168,14 @@ public class ItineraryGenerationService {
         }
 
         TripPreference preference = preferenceRepository.findByTripId(tripId).orElse(null);
-        Point hotel = accommodationLocator.locate(trip);
-        ItineraryPlanner.Result result = planner.plan(trip, preference, hotel, rate.krwPerYen());
+        ItineraryPlanner.Result result;
+        if (trip.hasManyStays()) {
+            // 숙소 여러 곳 (11-29): 숙소마다 좌표를 찾고 숙소마다 계산해서 이어 붙인다
+            result = planner.planStays(trip, preference, accommodationLocator.locateStays(trip), rate.krwPerYen());
+        } else {
+            Point hotel = accommodationLocator.locate(trip);
+            result = planner.plan(trip, preference, hotel, rate.krwPerYen());
+        }
 
         // 트랜잭션이 끝난 뒤에도 쓸 수 있게 지연 로딩 컬렉션을 복사해둔다
         List<PreferenceConstraint> constraints = List.copyOf(ItineraryPlanner.constraintsOf(preference));

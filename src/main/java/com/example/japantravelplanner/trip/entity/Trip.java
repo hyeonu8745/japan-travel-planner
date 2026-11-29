@@ -23,7 +23,7 @@ import java.util.Set;
 @Table(name = "trips")
 @Getter
 @Setter
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class Trip {
@@ -100,6 +100,16 @@ public class Trip {
 
     @Enumerated(EnumType.STRING)
     private TransportMode transportMode; // PUBLIC_TRANSIT, RENTAL_CAR
+
+    /**
+     * 숙소 여러 곳 (11-29, V13). 2~3곳일 때만 채운다. 첫 숙소는 accommodationName·Address·Location 과 같다 (예전 코드 호환).
+     * 비어 있으면 숙소 하나 여행
+     */
+    @ElementCollection
+    @CollectionTable(name = "trip_stays", joinColumns = @JoinColumn(name = "trip_id"))
+    @OrderColumn(name = "stay_order")
+    @Builder.Default
+    private java.util.List<TripStay> stays = new java.util.ArrayList<>();
 
     /** 여행 취향 (11-29, V12). 모두 비어 있으면 지금과 같은 기본값 */
     @Embedded
@@ -203,7 +213,13 @@ public class Trip {
     /** 비행기 출발 정보가 다 있을 때만 (공항 + 시각). 여행 권역의 공항이 아니면 없는 것으로 본다 */
     public java.util.Optional<Airport> departureAirportInfo() {
         return departureFlightTime == null ? java.util.Optional.empty()
-                : Airport.of(departureAirport).filter(a -> a.region() == getRegion());
+                : Airport.of(departureAirport).filter(a -> a.region() == departureCity().region());
+    }
+
+    /** 마지막 날 묵은 도시 (숙소 여러 곳이면 마지막 숙소, 11-29). 출발 공항 이동에 쓴다 */
+    public City departureCity() {
+        return hasManyStays() && stays.get(stays.size() - 1).getCity() != null
+                ? stays.get(stays.size() - 1).getCity() : getBaseCity();
     }
 
     /** 일정을 만든 직후, [완성]을 누르기 전인지 */
@@ -225,6 +241,11 @@ public class Trip {
     }
 
     /** 대중교통 경로 안내 우선 (없으면 ANY) */
+    /** 숙소를 옮기는 여행인지 (2곳 이상) */
+    public boolean hasManyStays() {
+        return stays != null && stays.size() > 1;
+    }
+
     /** 취향 (없으면 아무것도 고르지 않은 것) */
     public TripTaste tasteOrNone() {
         return taste == null ? TripTaste.none() : taste;

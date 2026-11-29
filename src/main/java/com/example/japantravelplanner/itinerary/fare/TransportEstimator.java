@@ -49,18 +49,36 @@ public final class TransportEstimator {
 
         List<TransportEstimate.Day> days = new ArrayList<>();
         List<TransportEstimate.DayTrip> dayTrips = new ArrayList<>();
-        List<Integer> dayMaxFares = new ArrayList<>();
+        // 1일권은 도시마다 따로 (숙소 여러 곳, 11-29): 도시별로 그날 요금, 다른 도시 날은 0
+        java.util.Map<City, List<Integer>> dayMaxByCity = new java.util.LinkedHashMap<>();
+        List<City> dayBases = new ArrayList<>();
+        List<TransportEstimate.Move> moves = new ArrayList<>();
         int legs = 0, min = 0, max = 0, tripMin = 0, tripMax = 0;
         List<ItineraryDay> ordered = itinerary.getDays().stream()
                 .sorted(Comparator.comparingInt(ItineraryDay::getDayNumber)).toList();
         for (ItineraryDay day : ordered) {
-            Optional<DayTripRoute> dayTrip = DayTrips.routeOf(trip, day.getZone());
-            City dayCity = day.getZone() == null ? trip.getBaseCity() : day.getZone().getCity();
-            FareProperties.CityFare dayFare = dayTrip.isPresent() ? props.forCity(dayCity).orElse(fare) : fare;
+            Optional<DayTripRoute> dayTrip = DayTrips.routeOf(trip, day.getZone(), day.getDate());
+            City base = DayTrips.baseOn(trip, day.getDate());
+            dayBases.add(base);
+            FareProperties.CityFare baseFare = props.forCity(base).orElse(fare);
+            City dayCity = day.getZone() == null ? base : day.getZone().getCity();
+            FareProperties.CityFare dayFare = dayTrip.isPresent() ? props.forCity(dayCity).orElse(baseFare) : baseFare;
+            Point dayHotel = com.example.japantravelplanner.itinerary.planner.StayDays.stayOn(trip, day.getDate())
+                    .map(com.example.japantravelplanner.trip.entity.TripStay::getLocation).filter(java.util.Objects::nonNull)
+                    .orElse(hotel);
             double[] end = dayTrip.map(r -> {
                 DayTripRoute.Station s = r.stationOf(dayCity);
                 return new double[]{s.lat(), s.lng()};
-            }).orElse(hotel == null ? null : new double[]{hotel.getY(), hotel.getX()});
+            }).orElse(dayHotel == null ? null : new double[]{dayHotel.getY(), dayHotel.getX()});
+            // 숙소를 옮기는 날: 도시 간 운임 (11-29)
+            if (!rentalCar) {
+                com.example.japantravelplanner.itinerary.planner.StayDays.movingFrom(trip, day.getDate())
+                        .filter(prev -> prev.getCity() != base)
+                        .flatMap(prev -> com.example.japantravelplanner.trip.region.MoveRoute.between(prev.getCity(), base)
+                                .map(l -> new TransportEstimate.Move(day.getDayNumber(), prev.getCity().name(),
+                                        prev.getCity().label(), base.name(), base.label(), l.label(), l.fareYen(), l.verified())))
+                        .ifPresent(m -> moves.add(m));
+            }
 
             int dayLegs = 0, dayMin = 0, dayMax = 0;
             if (!rentalCar) {
@@ -89,16 +107,29 @@ public final class TransportEstimator {
                     tripMin += roundTrip + dayMin;
                     tripMax += roundTrip + dayMax;
                 }
-                dayMaxFares.add(0);   // 숙소 도시 1일권은 이날 쓰지 않는다
+                addDayFare(dayMaxByCity, dayBases, days.size() - 1, base, 0);   // 숙소 도시 1일권은 이날 쓰지 않는다
                 continue;
             }
             legs += dayLegs;
             min += dayMin;
             max += dayMax;
-            dayMaxFares.add(dayMax);
+            addDayFare(dayMaxByCity, dayBases, days.size() - 1, base, dayMax);
+        }
+        for (TransportEstimate.Move m : moves) {
+            tripMin += m.fareYen();
+            tripMax += m.fareYen();
         }
 
-        TransitFare.PassPlan plan = TransitFare.bestPasses(dayMaxFares, fare);
+        // 도시마다 1일권을 따로 고른다 (숙소 하나 여행이면 지금과 같다)
+        int planCost = 0, planPayAsYouGo = 0;
+        List<TransitFare.Pass> passes = new ArrayList<>();
+        for (var e : dayMaxByCity.entrySet()) {
+            TransitFare.PassPlan p = TransitFare.bestPasses(e.getValue(), props.forCity(e.getKey()).orElse(fare));
+            planCost += p.cost();
+            planPayAsYouGo += p.payAsYouGo();
+            passes.addAll(p.passes());
+        }
+        TransitFare.PassPlan plan = new TransitFare.PassPlan(planCost, planPayAsYouGo, passes);
         boolean usePass = !plan.passes().isEmpty() && plan.savings() > 0;
         int passCost = usePass ? plan.cost() : max;
         TransportEstimate.Subway subway = new TransportEstimate.Subway(legs, min, max,
@@ -110,7 +141,21 @@ public final class TransportEstimator {
         int personMax = subway.finalMaxYen() + (airport == null ? 0 : airport.maxYen()) + tripMax;
         return new TransportEstimate(range(personMin, personMax, krwPerYen),
                 range(personMin * travelers, personMax * travelers, krwPerYen),
-                subway, airport, rentalCar, List.copyOf(days), TransportEstimate.NOTE, List.copyOf(dayTrips));
+                subway, airport, rentalCar, List.copyOf(days), TransportEstimate.NOTE, List.copyOf(dayTrips), List.copyOf(moves));
+    }
+
+    /** 그날 요금을 그날 숙소 도시 목록에 넣는다 (다른 도시 목록은 그날 0) */
+    private static void addDayFare(java.util.Map<City, List<Integer>> byCity, List<City> bases, int dayIndex, City base, int fare) {
+        byCity.computeIfAbsent(base, c -> {
+            List<Integer> list = new ArrayList<>();
+            for (int i = 0; i < dayIndex; i++) list.add(0);
+            return list;
+        });
+        for (var e : byCity.entrySet()) {
+            List<Integer> list = e.getValue();
+            while (list.size() < dayIndex) list.add(0);
+            list.add(e.getKey() == base ? fare : 0);
+        }
     }
 
     /** 하루 마지막 장소 → 숙소가 걷기엔 멀면 그 대중교통 거리, 아니면 null */
@@ -133,7 +178,10 @@ public final class TransportEstimator {
     static TransportEstimate.Airport airport(Trip trip) {
         TransportEstimate.Leg arrival = trip.arrivalAirportInfo().flatMap(a -> AirportAccess.of(a, trip.getBaseCity()))
                 .map(TransportEstimator::leg).orElse(null);
-        TransportEstimate.Leg departure = trip.departureAirportInfo().flatMap(a -> AirportAccess.of(a, trip.getBaseCity()))
+        // 출발 공항은 마지막 숙소 도시에서 (숙소 여러 곳, 11-29)
+        City lastCity = com.example.japantravelplanner.itinerary.planner.StayDays.cityOn(trip, trip.getEndDate());
+        TransportEstimate.Leg departure = trip.departureAirportInfo()
+                .flatMap(a -> AirportAccess.of(a, lastCity))
                 .map(TransportEstimator::leg).orElse(null);
         if (arrival == null && departure == null) return null;
         int min = (arrival == null ? 0 : arrival.cheapYen()) + (departure == null ? 0 : departure.cheapYen());

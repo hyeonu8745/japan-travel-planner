@@ -46,6 +46,13 @@ public final class DayTrips {
 
     /** 여행 조건의 당일치기 도시를 날짜에 놓는다 (날 번호 → 도시) */
     public static Assignment assign(Trip trip, int days) {
+        return assign(trip, days, false);
+    }
+
+    /**
+     * @param lastDayFree 마지막 날도 온종일 쓰는 날 (숙소를 옮기기 전 날, 11-29). 그러면 2일차 ~ 마지막 날에 놓는다
+     */
+    public static Assignment assign(Trip trip, int days, boolean lastDayFree) {
         City base = trip.getBaseCity();
         List<City> reachable = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
@@ -57,13 +64,13 @@ public final class DayTrips {
                 skipped.add(topic(c.label()) + " 숙소가 있는 " + base.label() + "에서 당일치기로 다녀오기 어려워 넣지 않았어요.");
             }
         }
-        int middle = Math.max(0, days - 2);
+        int middle = Math.max(0, lastDayFree ? days - 1 : days - 2);
         int count = Math.min(reachable.size(), middle);
         for (City c : reachable.subList(count, reachable.size())) {
             skipped.add("여행 날짜가 짧아 " + c.label() + " 당일치기는 넣지 못했어요. (첫날·마지막 날은 숙소 도시에서 보내요)");
         }
         Map<Integer, City> byDay = new LinkedHashMap<>();
-        List<Integer> positions = positions(days, count);
+        List<Integer> positions = positions(lastDayFree ? days + 1 : days, count);
         for (int i = 0; i < count; i++) byDay.put(positions.get(i), reachable.get(i));
         return new Assignment(byDay, List.copyOf(skipped));
     }
@@ -81,15 +88,34 @@ public final class DayTrips {
         return result;
     }
 
-    /** 그날 지역이 숙소 도시가 아닌 당일치기 도시면 그 경로 */
+    /** 그날 지역이 숙소 도시가 아닌 당일치기 도시면 그 경로 (숙소 하나 여행) */
     public static Optional<DayTripRoute> routeOf(Trip trip, TripZone zone) {
         if (trip == null || zone == null || zone.getCity() == trip.getBaseCity()) return Optional.empty();
         return DayTripRoute.between(trip.getBaseCity(), zone.getCity());
     }
 
+    /** 그날 숙소 도시 기준 당일치기 경로 (숙소 여러 곳이면 그날 숙소, 11-29) */
+    public static Optional<DayTripRoute> routeOf(Trip trip, TripZone zone, java.time.LocalDate date) {
+        if (trip == null || zone == null) return Optional.empty();
+        City base = StayDays.cityOn(trip, date);
+        if (zone.getCity() == base) return Optional.empty();
+        return DayTripRoute.between(base, zone.getCity());
+    }
+
+    /** 그날 숙소 도시 */
+    public static City baseOn(Trip trip, java.time.LocalDate date) {
+        return StayDays.cityOn(trip, date);
+    }
+
     /** 그날 일정의 출발·도착 지점: 당일치기 날이면 도착역, 아니면 숙소 */
     public static TravelPoint startPoint(Trip trip, TripZone zone, TravelPoint hotel) {
         return routeOf(trip, zone).map(r -> station(r, zone.getCity())).orElse(hotel);
+    }
+
+    /** 날짜를 아는 출발점 (숙소 여러 곳이면 그날 숙소, 11-29) */
+    public static TravelPoint startPoint(Trip trip, TripZone zone, java.time.LocalDate date, TravelPoint hotel) {
+        TravelPoint stayHotel = StayDays.hotelOn(trip, date, hotel);
+        return routeOf(trip, zone, date).map(r -> station(r, zone.getCity())).orElse(stayHotel);
     }
 
     /** 당일치기 도시 쪽 역 */
@@ -143,10 +169,16 @@ public final class DayTrips {
      * @param windowStart 그날 관광 시작 시각, lastDeparture 마지막 장소를 떠나는 시각 (없으면 그날 끝 시각)
      */
     public static List<AirportPlan.Step> steps(Trip trip, TripZone zone, LocalTime windowStart, LocalTime lastDeparture) {
-        Optional<DayTripRoute> found = routeOf(trip, zone);
+        return steps(trip, zone, null, windowStart, lastDeparture);
+    }
+
+    /** 날짜를 아는 이동 단계 (숙소 여러 곳이면 그날 숙소 도시 기준, 11-29) */
+    public static List<AirportPlan.Step> steps(Trip trip, TripZone zone, java.time.LocalDate date, LocalTime windowStart,
+                                               LocalTime lastDeparture) {
+        Optional<DayTripRoute> found = date == null ? routeOf(trip, zone) : routeOf(trip, zone, date);
         if (found.isEmpty() || windowStart == null) return List.of();
         DayTripRoute route = found.get();
-        City base = trip.getBaseCity();
+        City base = date == null ? trip.getBaseCity() : StayDays.cityOn(trip, date);
         City target = zone.getCity();
         String ride = route.label() + " 약 " + route.minutes() + "분, 편도 " + String.format("%,d", route.fareYen()) + "엔";
         List<AirportPlan.Step> steps = new ArrayList<>();

@@ -36,7 +36,8 @@ public class TripService {
                 .orElseThrow(() -> new NotFoundException("사용자를 찾을 수 없습니다."));
 
         // 숙소 이름·주소에 도시 이름이 있으면 그 도시로, 없으면 고른 권역의 대표 도시 (일정을 만들 때 숙소 좌표로 다시 정한다)
-        TripPlaces places = TripPlaces.resolve(request, null);
+        TripStays.Prepared prepared = TripStays.prepare(request, null);
+        TripPlaces places = prepared.places();
         City city = places.city();
         Trip trip = Trip.builder()
                 .user(user)
@@ -55,6 +56,7 @@ public class TripService {
                 .transportMode(request.getTransportMode())
                 .transitPreference(request.getTransitPreference())
                 .taste(request.getTaste() == null ? null : request.getTaste().toEntity())
+                .stays(new java.util.ArrayList<>(prepared.stays()))
                 .accommodationName(request.getAccommodationName())
                 .accommodationAddress(request.getAccommodationAddress())
                 .arrivalAirport(Airport.normalize(request.getArrivalAirport()))

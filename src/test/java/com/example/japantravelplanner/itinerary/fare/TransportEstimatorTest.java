@@ -189,4 +189,27 @@ class TransportEstimatorTest {
 
         assertThat(TransportEstimator.estimate(trip, itinerary, props, 9.0, 2, WALK_LIMIT, 1.3).dayTrips()).isEmpty();
     }
+
+    @Test
+    void 숙소를_옮기는_날은_도시_간_운임을_더하고_출발_공항은_마지막_숙소_도시에서() {
+        LocalDate d1 = LocalDate.of(2026, 11, 1);
+        Trip trip = trip().baseCity(com.example.japantravelplanner.trip.region.City.OSAKA)
+                .region(com.example.japantravelplanner.trip.region.Region.KANSAI)
+                .startDate(d1).endDate(d1.plusDays(2))
+                .departureAirport("HIJ").departureFlightTime(LocalTime.of(18, 0))
+                .stays(new java.util.ArrayList<>(List.of(
+                        com.example.japantravelplanner.trip.entity.TripStay.builder().name("a")
+                                .city(com.example.japantravelplanner.trip.region.City.OSAKA).checkIn(d1).checkOut(d1.plusDays(1)).build(),
+                        com.example.japantravelplanner.trip.entity.TripStay.builder().name("b")
+                                .city(com.example.japantravelplanner.trip.region.City.HIROSHIMA).checkIn(d1.plusDays(1)).checkOut(d1.plusDays(2)).build())))
+                .build();
+        Itinerary itinerary = itinerary(trip, List.of(List.of(), List.of(), List.of()));
+
+        TransportEstimate t = TransportEstimator.estimate(trip, itinerary, props, 9.0, 1, WALK_LIMIT, 1.3);
+
+        assertThat(t.moves()).containsExactly(new TransportEstimate.Move(2, "OSAKA", "오사카", "HIROSHIMA", "히로시마",
+                "산요 신칸센 (자유석)", 9890, true));
+        assertThat(t.perPerson().minYen()).isGreaterThanOrEqualTo(9890);
+        assertThat(t.airport().departure().airport()).contains("히로시마");
+    }
 }

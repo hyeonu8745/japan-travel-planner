@@ -688,7 +688,7 @@ public class ItineraryStopEditService {
         TravelOptions options = TravelOptions.of(trip, ItineraryPlanner.constraintsOf(preference), travelProperties);
         Point hotel = accommodationLocator.locate(trip);
         // 당일치기 날은 그 도시 도착역이 출발·도착 지점 (11-22)
-        TravelPoint start = DayTrips.startPoint(trip, day == null ? null : day.getZone(),
+        TravelPoint start = DayTrips.startPoint(trip, day == null ? null : day.getZone(), day == null ? null : day.getDate(),
                 TravelPoint.of(trip.getAccommodationName(), hotel));
         return new Context(trip, latest, day, options, start);
     }

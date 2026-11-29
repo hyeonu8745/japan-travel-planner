@@ -15,7 +15,21 @@ import java.util.List;
  * @param dayTrips   당일치기 날 (숙소 도시 ↔ 그 도시 왕복 + 그 도시 안 이동, 11-22). 없으면 빈 목록. perPerson 에 들어 있다
  */
 public record TransportEstimate(Range perPerson, Range total, Subway subway, Airport airport, boolean rentalCar,
-                                List<Day> days, String note, List<DayTrip> dayTrips) {
+                                List<Day> days, String note, List<DayTrip> dayTrips, List<Move> moves) {
+
+    /** 숙소를 옮기지 않는 여행 (예전 모양) */
+    public TransportEstimate(Range perPerson, Range total, Subway subway, Airport airport, boolean rentalCar,
+                             List<Day> days, String note, List<DayTrip> dayTrips) {
+        this(perPerson, total, subway, airport, rentalCar, days, note, dayTrips, List.of());
+    }
+
+    /**
+     * 숙소를 옮기는 날 도시 간 이동 (1인 편도, 11-29). perPerson 에 들어 있다
+     * @param verified false 면 운임 확인 중
+     */
+    public record Move(int dayNumber, String fromCity, String fromCityLabel, String toCity, String toCityLabel,
+                       String route, int fareYen, boolean verified) {
+    }
 
     public record Range(int minYen, int maxYen, int minKrw, int maxKrw) {
     }

@@ -93,7 +93,7 @@ public record PlaceCheck(boolean allowed, List<String> blocks, List<String> warn
 
     /** 여행 권역의 도시 중 하나의 반경 + 40km 안 */
     static boolean inRegion(double lat, double lng, Trip trip) {
-        List<City> cities = trip.getRegion() == null ? List.of(trip.getBaseCity()) : City.inRegion(trip.getRegion());
+        List<City> cities = PlaceSearchService.cities(trip).stream().map(c -> City.of(c).orElse(null)).toList();
         return cities.stream().anyMatch(c -> c != null
                 && GeoUtils.distanceMeters(c.centerLat(), c.centerLng(), lat, lng) <= (c.radiusKm() + REGION_MARGIN_KM) * 1000);
     }
