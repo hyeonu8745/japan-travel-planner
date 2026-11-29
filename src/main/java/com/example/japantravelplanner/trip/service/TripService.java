@@ -57,6 +57,7 @@ public class TripService {
                 .transitPreference(request.getTransitPreference())
                 .taste(request.getTaste() == null ? null : request.getTaste().toEntity())
                 .stays(new java.util.ArrayList<>(prepared.stays()))
+                .planMode(request.getPlanMode())
                 .accommodationName(request.getAccommodationName())
                 .accommodationAddress(request.getAccommodationAddress())
                 .arrivalAirport(Airport.normalize(request.getArrivalAirport()))

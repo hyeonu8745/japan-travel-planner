@@ -239,9 +239,36 @@ public class ItineraryEditService {
         });
     }
 
+    /**
+     * 직접 짜기 (11-29): 그날 position 자리(0 = 맨 앞)에 넣을 식당·카페 추천. 앞뒤 장소 중간 근처에서
+     * 일정 만들 때와 같은 규칙(예산·취향·알레르기)으로. 고른 곳은 POST /days/{n}/places (source OUR_DATA) 로 넣는다
+     */
+    public StopCandidatesResponseDto suggestions(Long userId, Long tripId, int dayNumber, StopType type, int position) {
+        Meal meal = switch (type) {
+            case LUNCH -> Meal.LUNCH;
+            case DINNER -> Meal.DINNER;
+            case CAFE -> Meal.CAFE;
+            default -> throw new BadRequestException("점심·저녁·카페 중에서 골라 주세요.");
+        };
+        return versions.read(() -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            List<ItineraryStop> stops = day.getStops();
+            if (position < 0 || position > stops.size()) throw new BadRequestException("넣을 자리가 올바르지 않습니다.");
+            Target target = target(trip, latest, day, null, position);
+            TravelPoint before = position > 0 ? TravelPoint.of(stops.get(position - 1)) : null;
+            TravelPoint after = position < stops.size() ? TravelPoint.of(stops.get(position)) : null;
+            TravelPoint fallback = before != null || after != null ? null
+                    : DayTrips.startPoint(trip, day.getZone(), day.getDate(), hotelPoint(trip));
+            return toCandidatesResponse(target, search(target, meal, before, after, fallback, CANDIDATE_LIMIT, Set.of()));
+        });
+    }
+
     /** 후보 → 응답 (이동, 예산 초과 여부, 앞 끼니와 장르 겹침, 그날 정기 휴일) */
     private StopCandidatesResponseDto toCandidatesResponse(Target target, Search search) {
-        Set<String> previousMeal = previousMealGenres(target.latest(), target.stop());
+        Set<String> previousMeal = target.stop() != null ? previousMealGenres(target.latest(), target.stop())
+                : previousMealGenres(target.latest(), target.day(), target.index());
         LocalDate visitDate = target.day().getDate();
 
         // 앞 장소에서 각 후보까지의 이동 (이동 시간 표는 한 번만 만든다)
@@ -264,7 +291,8 @@ public class ItineraryEditService {
                     r.getHoliday(), RegularHoliday.isClosedOn(r.getHoliday(), visitDate),
                     r.getNameKo(), GenreLabels.of(r.genreOrBrand())));
         }
-        return new StopCandidatesResponseDto(target.stop().getId(), target.stop().getType(),
+        return new StopCandidatesResponseDto(target.stop() == null ? null : target.stop().getId(),
+                target.stop() == null ? typeOf(search.meal()) : target.stop().getType(),
                 search.maxYen(), candidates);
     }
 
@@ -496,12 +524,15 @@ public class ItineraryEditService {
 
     /** 끼니 후보 찾기: 앞뒤 장소 사이(가운데) 근처에서 예산·음식 조건으로, 원하는 장르가 있으면 그 장르를 넓게 */
     private Search search(Target target, int limit, Set<String> wantedGenres) {
-        Meal meal = mealOf(target.stop());
-        int maxYen = meal == Meal.CAFE ? cafeProperties.getMaxYen() : target.budget().of(meal);
-
         List<ItineraryStop> stops = target.day().getStops();
         TravelPoint before = target.index() > 0 ? TravelPoint.of(stops.get(target.index() - 1)) : null;
         TravelPoint after = target.index() + 1 < stops.size() ? TravelPoint.of(stops.get(target.index() + 1)) : null;
+        return search(target, mealOf(target.stop()), before, after, TravelPoint.of(target.stop()), limit, wantedGenres);
+    }
+
+    private Search search(Target target, Meal meal, TravelPoint before, TravelPoint after, TravelPoint fallback,
+                          int limit, Set<String> wantedGenres) {
+        int maxYen = meal == Meal.CAFE ? cafeProperties.getMaxYen() : target.budget().of(meal);
 
         // 일정을 만들 때처럼 앞뒤 장소의 중간에서 찾는다. 앞뒤가 없으면 있는 쪽, 둘 다 없으면 지금 식당 근처
         TravelPoint anchor;
@@ -512,7 +543,7 @@ public class ItineraryEditService {
         } else if (after != null) {
             anchor = after;
         } else {
-            anchor = TravelPoint.of(target.stop());
+            anchor = fallback;
         }
         TravelPoint previous = before != null ? before
                 : DayTrips.startPoint(target.trip(), target.day().getZone(), target.day().getDate(), hotelPoint(target.trip()));
@@ -561,6 +592,28 @@ public class ItineraryEditService {
         return last;
     }
 
+    /** position 자리 바로 앞까지 마지막 끼니의 대표 장르 */
+    private static Set<String> previousMealGenres(Itinerary itinerary, ItineraryDay target, int position) {
+        Set<String> last = Set.of();
+        for (ItineraryDay day : itinerary.getDays()) {
+            for (int i = 0; i < day.getStops().size(); i++) {
+                if (day == target && i >= position) return last;
+                ItineraryStop s = day.getStops().get(i);
+                if (s.getRestaurant() != null) last = RestaurantFinder.mainGenres(s.getRestaurant().genreOrBrand());
+            }
+            if (day == target) return last;
+        }
+        return last;
+    }
+
+    private static StopType typeOf(Meal meal) {
+        return switch (meal) {
+            case LUNCH -> StopType.LUNCH;
+            case DINNER -> StopType.DINNER;
+            case CAFE -> StopType.CAFE;
+        };
+    }
+
     /** 앞 끼니의 대표 장르와 겹치는지 */
     private static boolean overlaps(Set<String> previousMain, String genreCsv) {
         return !Collections.disjoint(RestaurantFinder.mainGenres(genreCsv), previousMain);
@@ -585,7 +638,11 @@ public class ItineraryEditService {
             throw new BadRequestException("식당(점심·저녁)·카페 항목만 바꿀 수 있어요.");
         }
 
-        TripPreference preference = preferenceRepository.findByTripId(tripId).orElse(null);
+        return target(trip, latest, day, stop, day.getStops().indexOf(stop));
+    }
+
+    private Target target(Trip trip, Itinerary latest, ItineraryDay day, ItineraryStop stop, int index) {
+        TripPreference preference = preferenceRepository.findByTripId(trip.getId()).orElse(null);
         var constraints = ItineraryPlanner.constraintsOf(preference);
         TravelOptions options = TravelOptions.of(trip, constraints, travelProperties);
         double foodRatio = preference == null ? DEFAULT_FOOD_RATIO : preference.getFoodBudgetRatio();
@@ -594,7 +651,7 @@ public class ItineraryEditService {
                 ItineraryPlanner.daysOf(trip), foodRatio, latest.getKrwPerYen());
         FoodFilter filter = foodFilterResolver.resolveFor(constraints, trip);
 
-        return new Target(trip, latest, day, stop, day.getStops().indexOf(stop), options, filter, budget);
+        return new Target(trip, latest, day, stop, index, options, filter, budget);
     }
 
     // ===================== 좌표·표시 =====================

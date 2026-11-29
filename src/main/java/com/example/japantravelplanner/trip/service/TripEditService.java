@@ -139,6 +139,10 @@ public class TripEditService {
         trip.setTransportMode(request.getTransportMode());
         if (request.getTransitPreference() != null) trip.setTransitPreference(request.getTransitPreference());
         if (request.getTaste() != null) trip.setTaste(request.getTaste().toEntity());
+        // 자동 → 직접은 지금 일정을 그대로 두고 방식만 (일정은 다시 만들지 않는다). 직접 → 자동은 POST /itinerary 가 바꾼다
+        if (request.getPlanMode() == com.example.japantravelplanner.trip.entity.PlanMode.MANUAL) {
+            trip.setPlanMode(com.example.japantravelplanner.trip.entity.PlanMode.MANUAL);
+        }
         if (change.changed("stays")) {
             trip.getStays().clear();
             trip.getStays().addAll(prepared.stays());

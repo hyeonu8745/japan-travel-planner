@@ -111,6 +111,11 @@ public class Trip {
     @Builder.Default
     private java.util.List<TripStay> stays = new java.util.ArrayList<>();
 
+    /** 일정 짜는 방식 (11-29, V14). 비어 있으면 AUTO */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "plan_mode", length = 10)
+    private PlanMode planMode;
+
     /** 여행 취향 (11-29, V12). 모두 비어 있으면 지금과 같은 기본값 */
     @Embedded
     private TripTaste taste;
@@ -241,6 +246,11 @@ public class Trip {
     }
 
     /** 대중교통 경로 안내 우선 (없으면 ANY) */
+    /** 직접 짜기인지 */
+    public boolean isManual() {
+        return planMode == PlanMode.MANUAL;
+    }
+
     /** 숙소를 옮기는 여행인지 (2곳 이상) */
     public boolean hasManyStays() {
         return stays != null && stays.size() > 1;

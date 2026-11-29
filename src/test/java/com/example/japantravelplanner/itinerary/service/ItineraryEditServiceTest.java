@@ -202,6 +202,32 @@ class ItineraryEditServiceTest {
     }
 
     @Test
+    void 직접_짜기_추천은_넣을_자리_앞뒤_중간에서_찾고_항목_id_없이_끼니_종류로_준다() {
+        finderReturns(candidate(restaurant(41, "추천 우동집", "うどん"), false));
+
+        // DAY2 관광지3(0) 과 저녁(1) 사이 = 자리 1 에 점심
+        StopCandidatesResponseDto response = service.suggestions(USER_ID, TRIP_ID, 2, StopType.LUNCH, 1);
+
+        assertThat(response.stopId()).isNull();
+        assertThat(response.type()).isEqualTo(StopType.LUNCH);
+        assertThat(response.budgetMaxYen()).isEqualTo(3100);
+        assertThat(response.candidates()).extracting(StopCandidatesResponseDto.CandidateDto::name).containsExactly("추천 우동집");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Set<Long>> excluded = ArgumentCaptor.forClass(Set.class);
+        verify(finder).find(anyDouble(), anyDouble(), eq(Meal.LUNCH), eq(3100), any(FoodFilter.class),
+                excluded.capture(), eq(ItineraryEditService.CANDIDATE_LIMIT));
+        assertThat(excluded.getValue()).containsExactlyInAnyOrder(21L, 22L, 23L);   // 일정에 이미 있는 곳은 빼고
+    }
+
+    @Test
+    void 직접_짜기_추천은_점심_저녁_카페만이고_자리가_범위_안이어야_한다() {
+        assertThatThrownBy(() -> service.suggestions(USER_ID, TRIP_ID, 2, StopType.ATTRACTION, 0))
+                .hasMessageContaining("점심·저녁·카페");
+        assertThatThrownBy(() -> service.suggestions(USER_ID, TRIP_ID, 2, StopType.DINNER, 9))
+                .hasMessageContaining("자리가 올바르지");
+    }
+
+    @Test
     void 사용자가_이_여행에서_바꾼_식당은_후보에서_뺀다() {
         // 10-12: 리뷰가 마음에 안 들어 바꾼 식당이 다음 후보로 또 나오지 않게
         trip.excludeRestaurant(99L);

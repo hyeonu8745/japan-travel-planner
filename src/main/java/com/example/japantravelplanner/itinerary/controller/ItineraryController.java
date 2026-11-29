@@ -43,6 +43,7 @@ public class ItineraryController {
     // 일정 응답에 한국어 이름이 비어 있으면 채운다 (예전 일정, 교체·추가로 새로 들어온 곳). 서비스 트랜잭션이 끝난 뒤라 AI 호출이 트랜잭션 밖
     private final KoreanNameService koreanNames;
     private final BudgetSummaryService budgetSummaryService;
+    private final com.example.japantravelplanner.itinerary.service.ManualPlanService manualPlanService;
     private com.example.japantravelplanner.place.GooglePlaceRefresher placeRefresher;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -209,6 +210,39 @@ public class ItineraryController {
                                               @Valid @RequestBody AddAttractionRequestDto request) {
         return koreanNames.fill(stopEditService.addAttraction(userId, tripId, dayNumber, request.attractionId(),
                 request.position(), request.version()));
+    }
+
+    // ===================== 직접 짜기 (11-29) =====================
+
+    /** 직접 짜기 시작: 빈 날들로 새 버전(MANUAL). 자동 일정에서 바꿔도 이전 버전은 이력에 남는다 */
+    @PostMapping("/manual")
+    public ResponseEntity<ItineraryResponseDto> startManual(@AuthenticationPrincipal Long userId, @PathVariable Long tripId) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(manualPlanService.start(userId, tripId));
+    }
+
+    /** 항목 머무는 시간 바꾸기 (10~600분). 그날 시각을 다시 계산해 새 버전 */
+    @PutMapping("/stops/{stopId}/stay")
+    public ItineraryResponseDto setStay(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,
+                                        @PathVariable Long stopId,
+                                        @Valid @RequestBody com.example.japantravelplanner.itinerary.dto.StayMinutesRequestDto request) {
+        return koreanNames.fill(stopEditService.setStay(userId, tripId, stopId, request.minutes(), request.version()));
+    }
+
+    /** 동선 정리: 식당·카페 자리는 그대로, 그 사이 관광지 순서를 가장 짧게. 이미 가장 짧으면 400 */
+    @PostMapping("/days/{dayNumber}/optimize")
+    public ItineraryResponseDto optimize(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,
+                                         @PathVariable int dayNumber,
+                                         @RequestBody(required = false) com.example.japantravelplanner.itinerary.dto.VersionRequestDto request) {
+        return koreanNames.fill(stopEditService.optimize(userId, tripId, dayNumber, request == null ? null : request.version()));
+    }
+
+    /** 그날 position 자리에 넣을 식당·카페 추천 (type = LUNCH · DINNER · CAFE). 고른 곳은 POST /days/{n}/places */
+    @GetMapping("/days/{dayNumber}/meal-suggestions")
+    public StopCandidatesResponseDto mealSuggestions(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,
+                                                     @PathVariable int dayNumber,
+                                                     @RequestParam com.example.japantravelplanner.itinerary.planner.StopType type,
+                                                     @RequestParam int position) {
+        return editService.suggestions(userId, tripId, dayNumber, type, position);
     }
 
     /** 변경 이력: 이 여행의 모든 버전 (최신이 먼저) */

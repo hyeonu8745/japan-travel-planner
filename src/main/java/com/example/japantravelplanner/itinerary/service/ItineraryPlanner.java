@@ -70,7 +70,7 @@ public class ItineraryPlanner {
     }
 
     /** 저녁 뒤 야경을 넣는지: 취향 "밤 일정"을 골랐으면 그것, 아니면 관심사 야경 (11-29) */
-    static boolean nightViewOf(Trip trip, List<Interest> interests) {
+    public static boolean nightViewOf(Trip trip, List<Interest> interests) {
         Boolean nightOut = trip.tasteOrNone().getNightOut();
         return nightOut != null ? nightOut : interests.contains(Interest.NIGHT_VIEW);
     }

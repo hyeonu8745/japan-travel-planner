@@ -99,6 +99,8 @@ public final class DayTrips {
         if (trip == null || zone == null) return Optional.empty();
         City base = StayDays.cityOn(trip, date);
         if (zone.getCity() == base) return Optional.empty();
+        // 숙소를 옮기는 날 앞 숙소 도시는 당일치기가 아니다 (직접 짜기에서 옮기기 전에 둘러보는 날, 11-29)
+        if (StayDays.movingFrom(trip, date).filter(from -> from.getCity() == zone.getCity()).isPresent()) return Optional.empty();
         return DayTripRoute.between(base, zone.getCity());
     }
 

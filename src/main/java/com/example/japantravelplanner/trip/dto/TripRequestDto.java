@@ -62,6 +62,12 @@ public class TripRequestDto {
     @Size(max = 3, message = "숙소는 3곳까지 넣을 수 있어요.")
     private List<StayDto> stays;
 
+    /**
+     * 짜는 방식 (선택, 11-29): AUTO 자동(기본) / MANUAL 직접. 만들 때 MANUAL 이면 취향 대화 없이 빈 일정부터.
+     * 고칠 때 AUTO → MANUAL 은 지금 일정을 그대로 두고 직접 고치기로, MANUAL → AUTO 는 POST /itinerary 로 새로 만든다
+     */
+    private com.example.japantravelplanner.trip.entity.PlanMode planMode;
+
     /** 취향 (선택, 11-29). 고칠 때 비우면(null) 그대로 */
     @jakarta.validation.Valid
     private TasteDto taste;

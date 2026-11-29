@@ -10,5 +10,7 @@ public enum ItinerarySource {
     /** 사용자가 고침 (식당 교체 등). AI 비용 없음 */
     EDITED,
     /** 이전 버전을 그대로 되돌려서 새 버전으로 만듦. AI 비용 없음 */
-    RESTORED
+    RESTORED,
+    /** 직접 짜기로 만든 빈 일정 (11-29). AI 비용 없음 */
+    MANUAL
 }

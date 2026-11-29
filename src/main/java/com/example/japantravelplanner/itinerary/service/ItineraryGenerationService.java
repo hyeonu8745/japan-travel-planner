@@ -201,6 +201,8 @@ public class ItineraryGenerationService {
         versions.save(itinerary, "일정이 동시에 만들어졌어요. 잠시 후 다시 확인해주세요.");
         // AI로 새로 만든 일정은 사용자가 [완성]을 누를 때까지 확인 대기 (프론트 요청)
         trip.setStatus(TripStatus.AWAITING_CONFIRMATION);
+        // 직접 짜던 여행도 자동으로 다시 짜면 자동 방식으로 (11-29. 프론트가 먼저 확인을 받는다)
+        trip.setPlanMode(com.example.japantravelplanner.trip.entity.PlanMode.AUTO);
 
         // 어떻게 짰는지 채팅에 남긴다 (일정이 만들어진 뒤에는 채팅 입력이 막혀 있어서 기록으로만 보인다)
         ReasonContext reasons = reasonContextLoader.load(trip);

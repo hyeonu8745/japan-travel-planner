@@ -1,5 +1,9 @@
 package com.example.japantravelplanner.itinerary.service;
 
+import com.example.japantravelplanner.itinerary.planner.ManualDays;
+import com.example.japantravelplanner.itinerary.planner.StayDays;
+import com.example.japantravelplanner.itinerary.planner.DayWindow;
+
 import com.example.japantravelplanner.itinerary.planner.DayTrips;
 import com.example.japantravelplanner.attraction.entity.Attraction;
 import com.example.japantravelplanner.attraction.repository.AttractionRepository;
@@ -85,6 +89,14 @@ public class ItineraryStopEditService {
     private final DayScheduler dayScheduler;
     private final PlaceTypeLabels typeLabels;
     private final ItineraryVersions versions;
+    /** 좌표 → 지역 (직접 짜기에서 그날 지역을 정할 때, 11-29) */
+    private java.util.function.BiFunction<Double, Double, java.util.Optional<com.example.japantravelplanner.itinerary.zone.TripZone>> zoneOf =
+            com.example.japantravelplanner.itinerary.zone.TripZone::nearest;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setZoneAssigner(com.example.japantravelplanner.itinerary.zone.ZoneAssigner zoneAssigner) {
+        this.zoneOf = zoneAssigner::assign;
+    }
 
     /** 버전 저장 공통 흐름(ItineraryVersions)을 자기 의존성으로 만들어 쓴다 */
     public ItineraryStopEditService(TripRepository tripRepository,
@@ -198,7 +210,7 @@ public class ItineraryStopEditService {
                 String note = "DAY" + from.getDayNumber() + " 순서 변경: " + moving.name();
                 return saveEdited(ctx, fromSlots, note, w -> true, null);
             }
-            if (fromSlots.isEmpty()) {
+            if (fromSlots.isEmpty() && !trip.isManual()) {   // 직접 짜기는 빈 날을 허용한다 (11-29)
                 throw new BadRequestException("하루에 일정이 하나는 있어야 해요. 다른 장소를 먼저 넣은 뒤 옮겨 주세요.");
             }
             if (position > to.getStops().size()) throw new BadRequestException("옮길 자리가 올바르지 않습니다.");
@@ -397,7 +409,7 @@ public class ItineraryStopEditService {
         Itinerary latest = found.latest();
         ItineraryDay day = found.day();
         ItineraryStop stop = found.stop();
-        if (day.getStops().size() <= 1) {
+        if (day.getStops().size() <= 1 && !trip.isManual()) {   // 직접 짜기는 빈 날을 허용한다 (11-29)
             throw new BadRequestException("하루에 일정이 하나는 있어야 해요. 다른 장소로 바꾸거나 새 장소를 넣은 뒤 지워주세요.");
         }
 
@@ -412,6 +424,121 @@ public class ItineraryStopEditService {
         log.info("[Itinerary] 항목 삭제 tripId={} 새 버전 {} DAY{} {}", tripId, response.version(),
                 day.getDayNumber(), nameOf(stop));
         return response;
+    }
+
+    // ===================== 머무는 시간·동선 정리 (직접 짜기, 11-29) =====================
+
+    /** 항목 머무는 시간 바꾸기 (10~600분) → 그날 시각 다시 계산, 새 버전 */
+    public ItineraryResponseDto setStay(Long userId, Long tripId, Long stopId, int minutes, Integer version) {
+        if (minutes < 10 || minutes > 600) throw new BadRequestException("머무는 시간은 10분에서 600분 사이로 정해 주세요.");
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            ItineraryVersions.LatestStop found = versions.latestStop(tripId, stopId);
+            ItineraryVersions.checkVersion(found.latest(), version);
+            List<Slot> slots = found.day().getStops().stream()
+                    .map(st -> st == found.stop() ? Slot.of(st).withStay(minutes) : Slot.of(st)).toList();
+            String note = "DAY" + found.day().getDayNumber() + " 머무는 시간: " + nameOf(found.stop()) + " " + minutes + "분";
+            return saveEdited(context(trip, found.latest(), found.day()), slots, note, w -> true, null);
+        });
+    }
+
+    /**
+     * 동선 정리: 식당·카페 자리는 그대로 두고, 그 사이 관광지 순서만 가장 짧게 (직선 거리, 7곳까지 모든 순서, 넘으면 가까운 곳부터).
+     * 바뀐 것이 없으면 400
+     */
+    public ItineraryResponseDto optimize(Long userId, Long tripId, int dayNumber, Integer version) {
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryVersions.checkVersion(latest, version);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            Context ctx = context(trip, latest, day);
+            List<Slot> current = day.getStops().stream()
+                    .sorted(java.util.Comparator.comparingInt(ItineraryStop::getStopOrder)).map(Slot::of).toList();
+            List<Slot> ordered = shortestOrder(current, ctx.hotel());
+            if (ordered.equals(current)) throw new BadRequestException("이미 가장 짧은 순서예요.");
+            return saveEdited(ctx, ordered, "DAY" + dayNumber + " 동선 정리", w -> true, null);
+        });
+    }
+
+    /** 식당·카페는 제자리, 그 사이 관광지 구간마다 가장 짧은 순서 */
+    static <T> List<T> shortestOrder(List<T> slots, TravelPoint start, java.util.function.Predicate<T> fixed,
+                                     java.util.function.Function<T, TravelPoint> point) {
+        List<T> result = new ArrayList<>();
+        TravelPoint from = start;
+        List<T> segment = new ArrayList<>();
+        for (T slot : slots) {
+            if (!fixed.test(slot)) {
+                segment.add(slot);
+                continue;
+            }
+            result.addAll(bestSegment(segment, from, point.apply(slot), point));
+            result.add(slot);
+            from = point.apply(slot);
+            segment = new ArrayList<>();
+        }
+        result.addAll(bestSegment(segment, from, null, point));
+        return result;
+    }
+
+    private List<Slot> shortestOrder(List<Slot> slots, TravelPoint start) {
+        return shortestOrder(slots, start, s -> s.type() != StopType.ATTRACTION, ItineraryStopEditService::pointOf);
+    }
+
+    /** 구간 하나: 앞 지점에서 시작해(끝 지점이 있으면 거기로) 가장 짧은 순서 */
+    private static <T> List<T> bestSegment(List<T> items, TravelPoint from, TravelPoint to,
+                                           java.util.function.Function<T, TravelPoint> point) {
+        if (items.size() <= 1) return items;
+        if (items.size() <= 7) {
+            List<T> best = null;
+            double bestCost = Double.MAX_VALUE;
+            for (List<T> perm : permutations(items)) {
+                double cost = 0;
+                TravelPoint at = from;
+                for (T t : perm) {
+                    cost += distance(at, point.apply(t));
+                    at = point.apply(t);
+                }
+                if (to != null) cost += distance(at, to);
+                if (cost < bestCost - 1e-6) {
+                    bestCost = cost;
+                    best = perm;
+                }
+            }
+            return best;
+        }
+        List<T> left = new ArrayList<>(items);
+        List<T> result = new ArrayList<>();
+        TravelPoint at = from;
+        while (!left.isEmpty()) {
+            TravelPoint here = at;
+            T next = left.stream().min(java.util.Comparator.comparingDouble(t -> distance(here, point.apply(t)))).orElseThrow();
+            result.add(next);
+            left.remove(next);
+            at = point.apply(next);
+        }
+        return result;
+    }
+
+    private static double distance(TravelPoint a, TravelPoint b) {
+        if (a == null || b == null) return 0;
+        return com.example.japantravelplanner.global.util.GeoUtils.distanceMeters(a.lat(), a.lng(), b.lat(), b.lng());
+    }
+
+    private static <T> List<List<T>> permutations(List<T> items) {
+        if (items.size() <= 1) return List.of(new ArrayList<>(items));
+        List<List<T>> result = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            List<T> rest = new ArrayList<>(items);
+            T head = rest.remove(i);
+            for (List<T> p : permutations(rest)) {
+                List<T> withHead = new ArrayList<>();
+                withHead.add(head);
+                withHead.addAll(p);
+                result.add(withHead);
+            }
+        }
+        return result;
     }
 
     // ===================== 순서 변경 =====================
@@ -618,16 +745,23 @@ public class ItineraryStopEditService {
                 next.addDay(DayCopies.copyDay(d, repeated));
                 continue;
             }
-            Retimed retimed = retime(edit.ctx(), edit.slots());
+            // 직접 짜기: 그날 장소로 지역·당일치기·시간대를 다시 정한다 (11-29)
+            ManualDays.Frame frame = base.trip().isManual() ? manualFrame(edit.ctx(), edit.slots()) : null;
+            Retimed retimed = frame == null ? retime(edit.ctx(), edit.slots())
+                    : dayScheduler.retime(items(edit.slots()), frame.window().start(), frame.window().end(),
+                    frame.start(), edit.ctx().options());
             List<String> warnings = d.getWarnings().stream()
                     .filter(w -> !DayCopies.isTimeWarning(w) && edit.keepWarning().test(w))
+                    .filter(w -> frame == null || !ManualDays.isManualNote(w))
                     .collect(Collectors.toCollection(ArrayList::new));
+            if (frame != null) warnings.addAll(0, frame.notes());
             warnings.addAll(retimed.warnings());
             edit.extraWarnings().stream().filter(w -> !warnings.contains(w)).forEach(warnings::add);
             List<DroppedPlace> dropped = d.getDropped().stream()
                     .filter(x -> edit.addedName() == null || !Objects.equals(x.getName(), edit.addedName()))
                     .collect(Collectors.toCollection(ArrayList::new));
-            next.addDay(editedDay(d, edit.slots(), retimed, warnings, dropped, repeated));
+            ItineraryDay edited = editedDay(d, edit.slots(), retimed, warnings, dropped, repeated, frame);
+            next.addDay(edited);
         }
 
         versions.save(next);
@@ -637,8 +771,10 @@ public class ItineraryStopEditService {
 
     /** 바뀐 날: slots 순서대로, 다시 계산한 시각으로. 장소·순서가 달라졌으니 AI 설명은 비운다 */
     private static ItineraryDay editedDay(ItineraryDay day, List<Slot> slots, Retimed retimed, List<String> warnings,
-                                          List<DroppedPlace> dropped, Map<Object, Boolean> repeated) {
-        ItineraryDay copy = DayCopies.emptyCopy(day, null, dropped, warnings);
+                                          List<DroppedPlace> dropped, Map<Object, Boolean> repeated, ManualDays.Frame frame) {
+        ItineraryDay copy = frame == null ? DayCopies.emptyCopy(day, null, dropped, warnings)
+                : ItineraryDay.create(day.getDayNumber(), day.getDate(), frame.zone(), frame.window().start(),
+                frame.window().end(), null, dropped, warnings);
         for (int i = 0; i < slots.size(); i++) {
             Slot slot = slots.get(i);
             ItineraryStop source = slot.source();
@@ -666,11 +802,27 @@ public class ItineraryStopEditService {
 
     /** 바뀐 순서로 그날 시각을 다시 계산한다 */
     private Retimed retime(Context ctx, List<Slot> slots) {
-        List<RetimeItem> items = slots.stream()
-                .map(s -> new RetimeItem(s.type(), pointOf(s), s.stayMinutes()))
-                .toList();
         ItineraryDay day = ctx.day();
-        return dayScheduler.retime(items, day.getWindowStart(), day.getWindowEnd(), ctx.hotel(), ctx.options());
+        return dayScheduler.retime(items(slots), day.getWindowStart(), day.getWindowEnd(), ctx.hotel(), ctx.options());
+    }
+
+    private static List<RetimeItem> items(List<Slot> slots) {
+        return slots.stream().map(s -> new RetimeItem(s.type(), pointOf(s), s.stayMinutes())).toList();
+    }
+
+    /** 직접 짜기 하루 틀: 그날 기본 시간대 + 장소로 정한 지역·당일치기 (11-29) */
+    private ManualDays.Frame manualFrame(Context ctx, List<Slot> slots) {
+        Trip trip = ctx.trip();
+        List<com.example.japantravelplanner.trip.entity.Interest> interests = ItineraryPlanner.interestsOf(trip);
+        DayWindow base = ManualDays.window(trip, ctx.preference(), ctx.day().getDate(), interests,
+                ItineraryPlanner.nightViewOf(trip, interests));
+        List<double[]> places = slots.stream().map(ItineraryStopEditService::pointOf)
+                .map(p -> new double[]{p.lat(), p.lng()}).toList();
+        // 숙소 좌표가 아직 없으면 찾아 둔다 (여러 숙소면 그날 숙소)
+        Point located = trip.getAccommodationLocation() != null ? trip.getAccommodationLocation() : accommodationLocator.locate(trip);
+        TravelPoint hotel = StayDays.hotelOn(trip, ctx.day().getDate(),
+                located == null ? ctx.hotel() : TravelPoint.of(trip.getAccommodationName(), located));
+        return ManualDays.frame(trip, ctx.day().getDate(), base, places, hotel, zoneOf);
     }
 
     // ===================== 불러오기·검사 =====================
@@ -690,7 +842,7 @@ public class ItineraryStopEditService {
         // 당일치기 날은 그 도시 도착역이 출발·도착 지점 (11-22)
         TravelPoint start = DayTrips.startPoint(trip, day == null ? null : day.getZone(), day == null ? null : day.getDate(),
                 TravelPoint.of(trip.getAccommodationName(), hotel));
-        return new Context(trip, latest, day, options, start);
+        return new Context(trip, latest, day, options, start, preference);
     }
 
     // ===================== 작은 도우미 =====================
@@ -731,7 +883,8 @@ public class ItineraryStopEditService {
     // ===================== 내부 자료 =====================
 
     /** 고칠 날과 그 여행의 이동 방식·숙소 */
-    private record Context(Trip trip, Itinerary latest, ItineraryDay day, TravelOptions options, TravelPoint hotel) {
+    private record Context(Trip trip, Itinerary latest, ItineraryDay day, TravelOptions options, TravelPoint hotel,
+                           TripPreference preference) {
     }
 
     /**
@@ -763,6 +916,11 @@ public class ItineraryStopEditService {
         /** 링크로 찾은 Google 장소 → 자리 (11-29) */
         static Slot google(StopType type, GooglePlace place, int stayMinutes) {
             return new Slot(type, null, null, place, stayMinutes, null);
+        }
+
+        /** 머무는 시간만 바꾼 자리 */
+        Slot withStay(int minutes) {
+            return new Slot(type, attraction, restaurant, google, minutes, source);
         }
 
         /** 같은 장소를 다른 자리·역할로 (옮기기) */

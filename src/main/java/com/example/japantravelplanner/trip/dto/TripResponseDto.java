@@ -25,7 +25,7 @@ import java.util.List;
         "travelPace", "interests", "transportMode", "accommodationName",
         "accommodationAddress", "allergies", "mobilityConstraints",
         "arrivalAirport", "arrivalFlightTime", "departureAirport", "departureFlightTime",
-        "region", "regionLabel", "baseCity", "baseCityLabel", "dayTripCities", "transitPreference", "taste", "stays"
+        "region", "regionLabel", "baseCity", "baseCityLabel", "dayTripCities", "transitPreference", "taste", "stays", "planMode"
 })
 public class TripResponseDto {
     private Long id;
@@ -57,6 +57,8 @@ public class TripResponseDto {
     private List<DayTripCityDto> dayTripCities;
     /** 취향 (11-29, 고르지 않은 칸은 기본값) */
     private TasteDto taste;
+    /** 짜는 방식 AUTO·MANUAL (11-29) */
+    private String planMode;
     /** 숙소 여러 곳 (11-29). 숙소 하나 여행이면 빈 배열 */
     private List<StayResponseDto> stays;
 
@@ -132,6 +134,7 @@ public class TripResponseDto {
                 .dayTripCities(dayTripsOf(trip.getBaseCity(), trip.getDayTripCities()))
                 .taste(TasteDto.from(trip.getTaste()))
                 .stays(staysOf(trip))
+                .planMode(trip.isManual() ? "MANUAL" : "AUTO")
                 .build();
     }
 

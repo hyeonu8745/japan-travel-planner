@@ -635,4 +635,98 @@ class ItineraryStopEditServiceTest {
         assertThatThrownBy(() -> service.moveStop(USER_ID, TRIP_ID, 100L, 2, 9, null))
                 .hasMessageContaining("자리가 올바르지");
     }
+
+    // ── 머무는 시간·동선 정리·직접 짜기 (11-29) ──
+
+    @Test
+    void 머무는_시간을_바꾸면_그날_시각을_다시_계산한다() {
+        service.setStay(USER_ID, TRIP_ID, 1L, 150, null);
+
+        Itinerary saved = savedItinerary();
+        ItineraryStop park = saved.getDays().get(0).getStops().get(0);
+        assertThat(park.getStayMinutes()).isEqualTo(150);
+        assertThat(java.time.Duration.between(park.getArrivalTime(), park.getDepartureTime()).toMinutes()).isEqualTo(150);
+        assertTimesFlow(saved.getDays().get(0));
+        assertThat(saved.getChangeNote()).isEqualTo("DAY1 머무는 시간: 지금 공원 150분");
+    }
+
+    @Test
+    void 머무는_시간은_10분에서_600분_사이() {
+        assertThatThrownBy(() -> service.setStay(USER_ID, TRIP_ID, 1L, 5, null)).hasMessageContaining("10분에서 600분");
+        assertThatThrownBy(() -> service.setStay(USER_ID, TRIP_ID, 1L, 601, null)).hasMessageContaining("10분에서 600분");
+        verify(itineraryRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 동선_정리는_식당_자리는_두고_그_사이_관광지만_가장_짧게() throws Exception {
+        // 먼 박물관 → 지금 공원 → 가까운 공원 → 점심 → 지금 전망대 (숙소는 신주쿠, 먼 박물관은 남동쪽 멀리)
+        ScheduledDay messy = day(1, List.of(
+                attractionStop(farMuseum, "09:54", "11:09", 75),
+                attractionStop(parkNow, "11:30", "12:30", 60),
+                attractionStop(nearPark, "12:40", "13:40", 60),
+                mealStopWithAlternatives(StopType.LUNCH, lunch, List.of(), "14:00", "15:00"),
+                attractionStop(deckNow, "15:30", "16:30", 60)), List.of(), List.of());
+        Itinerary itinerary = ItineraryMapper.toEntity(trip, 1, 9.0, List.of(messy), List.of(window("09:30", "22:00")),
+                Map.of(), Map.of(32L, farMuseum, 11L, parkNow, 31L, nearPark, 13L, deckNow)::get,
+                Map.of(21L, lunch)::get);
+        setId(itinerary, 100L);
+        long id = 1;
+        for (ItineraryStop stop : itinerary.getDays().get(0).getStops()) setId(stop, id++);
+        use(itinerary);
+
+        service.optimize(USER_ID, TRIP_ID, 1, null);
+
+        Itinerary saved = savedItinerary();
+        List<String> names = names(saved.getDays().get(0));
+        assertThat(names.get(3)).isEqualTo("점심집");          // 식당 자리는 그대로
+        assertThat(names.get(4)).isEqualTo("지금 전망대");
+        assertThat(names.subList(0, 3)).containsExactlyInAnyOrder("먼 박물관", "지금 공원", "가까운 공원");
+        assertThat(names.get(0)).isNotEqualTo("먼 박물관");     // 숙소에서 먼 곳부터 가지 않는다
+        assertTimesFlow(saved.getDays().get(0));
+        assertThat(saved.getChangeNote()).isEqualTo("DAY1 동선 정리");
+    }
+
+    @Test
+    void 이미_가장_짧은_순서면_동선_정리는_400() {
+        assertThatThrownBy(() -> service.optimize(USER_ID, TRIP_ID, 2, null)).hasMessageContaining("이미 가장 짧은");
+        verify(itineraryRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 가장_짧은_순서_계산() {
+        // 한 줄 위의 점: 0(출발) … 3 1 2 를 고정 X 앞뒤로
+        java.util.function.Function<Integer, com.example.japantravelplanner.itinerary.travel.TravelPoint> point =
+                i -> new com.example.japantravelplanner.itinerary.travel.TravelPoint("p" + i, 35.0, 135.0 + Math.abs(i) * 0.01);
+        var start = new com.example.japantravelplanner.itinerary.travel.TravelPoint("start", 35.0, 135.0);
+        // 음수는 고정(식당). 3,1,2 → 1,2,3 / 고정 -4 뒤 6,5 → 5,6
+        List<Integer> result = ItineraryStopEditService.shortestOrder(List.of(3, 1, 2, -4, 6, 5), start, i -> i < 0, point);
+        assertThat(result).containsExactly(1, 2, 3, -4, 5, 6);
+    }
+
+    @Test
+    void 직접_짜기에서는_하루의_마지막_항목도_지울_수_있다() throws Exception {
+        trip.setPlanMode(com.example.japantravelplanner.trip.entity.PlanMode.MANUAL);
+        ScheduledDay only = day(1, List.of(attractionStop(parkNow, "10:00", "11:15", 75)), List.of(), List.of());
+        Itinerary single = ItineraryMapper.toEntity(trip, 1, 9.0, List.of(only), List.of(window("09:30", "22:00")),
+                Map.of(), Map.of(11L, parkNow)::get, Map.<Long, Restaurant>of()::get);
+        setId(single, 100L);
+        setId(single.getDays().get(0).getStops().get(0), 1L);
+        use(single);
+
+        service.deleteStop(USER_ID, TRIP_ID, 1L);
+
+        assertThat(savedItinerary().getDays().get(0).getStops()).isEmpty();
+    }
+
+    @Test
+    void 직접_짜기에서_넣으면_그날_시작_시각과_지역을_장소에_맞춰_다시_정한다() {
+        trip.setPlanMode(com.example.japantravelplanner.trip.entity.PlanMode.MANUAL);
+        service.moveStop(USER_ID, TRIP_ID, 6L, 1, 0, null);   // 아사쿠사 쪽 장소를 DAY1 맨 앞으로
+
+        Itinerary saved = savedItinerary();
+        ItineraryDay day1 = saved.getDays().get(0);
+        assertThat(day1.getZone()).isEqualTo(TripZone.nearest(35.7140, 139.7860).orElseThrow());
+        assertTimesFlow(day1);
+        assertThat(saved.getDays().get(1).getStops()).extracting(ItineraryStop::getType).containsExactly(StopType.DINNER);
+    }
 }
