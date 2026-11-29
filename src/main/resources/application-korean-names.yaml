@@ -1,0 +1,4 @@
+# 한국어 이름 미리 만들기 전용 (KoreanNameBackfillRunner). 웹 서버를 띄우지 않고, 끝나면 종료한다
+spring:
+  main:
+    web-application-type: none

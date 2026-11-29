@@ -49,6 +49,7 @@ class KoreanNameModelTest {
 
     @Test
     void 프롬프트에_뜻_번역과_한국_한자음을_막는_예시가_있다() {
-        assertThat(KoreanNamePrompt.INSTRUCTIONS).contains("増上寺 → 조조지").contains("Chopsticks Studio Ginza → 찹스틱스 스튜디오 긴자");
+        assertThat(KoreanNamePrompt.INSTRUCTIONS).contains("増上寺 → 조조지").contains("Chopsticks Studio Ginza → 찹스틱스 스튜디오 긴자")
+                .contains("日本武道館 → 닛폰 부도칸");   // 11-29 표본: "일본 무도관"
     }
 }

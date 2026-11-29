@@ -127,6 +127,7 @@ public class ExpansionDataImporter {
             int restaurantKeeps = reattachRestaurantKeeps();
             OldTokyoMerge merge = mergeOldTokyo(attractions);
             int attractionKeeps = reattachAttractionKeeps();
+            reattachKoreanNames();
             validateForeignKeys();
             return new Result(brandIds.size(), restaurants, chainCount, attractionCount, facilityCount,
                     restaurantKeeps, merge.placeIdsMoved(), merge.added(), attractionKeeps);
@@ -253,6 +254,35 @@ public class ExpansionDataImporter {
     }
 
     /** 11-14 백업의 관광지 한국어 이름을 Google 장소 ID 로 붙인다 (새 데이터에 한국어 이름이 없을 때만) */
+    /**
+     * 미리 만든 한국어 이름(korean-names 프로필이 남긴 names_ko.csv)을 다시 붙인다 (11-29).
+     * 식당은 store_id, 관광지는 osm_id 또는 Google place_id 로 찾는다. 파일이 없으면 건너뛴다
+     */
+    int reattachKoreanNames() {
+        Path file = Path.of(props.getKeepDir(), "names_ko.csv");
+        if (!Files.exists(file)) {
+            log.info("[Import] {} 가 없어 한국어 이름 다시 붙이기를 건너뜀", file);
+            return 0;
+        }
+        List<Object[]> restaurants = new ArrayList<>();
+        List<Object[]> attractions = new ArrayList<>();
+        for (String[] r : csvRows(file)) {
+            if (r.length < 3 || r[1].isBlank() || r[2].isBlank()) continue;
+            (r[0].equals("r") ? restaurants : attractions).add(new Object[]{r[2], r[1]});
+        }
+        int updated = sum(jdbc.batchUpdate("UPDATE public.restaurants SET name_ko = ? WHERE store_id = ? AND name_ko IS NULL", restaurants))
+                + sum(jdbc.batchUpdate("UPDATE public.attractions SET name_ko = ? WHERE (osm_id = ?1 OR place_id = ?1) AND name_ko IS NULL"
+                        .replace("?1", "?"), attractions.stream().map(a -> new Object[]{a[0], a[1], a[1]}).toList()));
+        log.info("[Import] 한국어 이름 {}곳 다시 붙임 ({})", updated, file);
+        return updated;
+    }
+
+    private static int sum(int[] counts) {
+        int total = 0;
+        for (int c : counts) total += Math.max(c, 0);
+        return total;
+    }
+
     int reattachAttractionKeeps() {
         Path file = Path.of(props.getKeepDir(), "attraction_keep.csv");
         if (!Files.exists(file)) {

@@ -49,18 +49,26 @@ public class KoreanNameTranslator {
      * @return 키 → 한국어 이름 (규칙을 지킨 것만)
      */
     public Map<String, String> translate(Map<String, String> names) {
+        return translate(names, props.getTimeoutSeconds());
+    }
+
+    /**
+     * 시간 제한을 따로 주는 버전 (미리 만들기: 고급 모델로 60개씩이라 평소 15초보다 오래 걸린다)
+     * @param timeoutSeconds 묶음 하나를 기다리는 최대 시간
+     */
+    public Map<String, String> translate(Map<String, String> names, int timeoutSeconds) {
         Map<String, String> result = new LinkedHashMap<>();
         if (names.isEmpty()) return result;
         List<Map.Entry<String, String>> entries = new ArrayList<>(names.entrySet());
         for (int from = 0; from < entries.size(); from += props.getMaxPerCall()) {
             List<Map.Entry<String, String>> chunk = entries.subList(from, Math.min(entries.size(), from + props.getMaxPerCall()));
-            result.putAll(translateChunk(chunk));
+            result.putAll(translateChunk(chunk, timeoutSeconds));
         }
         return result;
     }
 
     /** 이름 묶음 하나를 AI 로 바꾼다 (시간 제한, 실패하면 빈 결과) */
-    private Map<String, String> translateChunk(List<Map.Entry<String, String>> chunk) {
+    private Map<String, String> translateChunk(List<Map.Entry<String, String>> chunk, int timeoutSeconds) {
         String input = buildInput(chunk);
         boolean advanced = props.isUseAdvancedModel();
         // 추론 모델은 추론에 쓴 토큰도 한도에 들어가서 넉넉하게
@@ -69,7 +77,7 @@ public class KoreanNameTranslator {
         Future<AiResult> future = EXECUTOR.submit(() -> openAiClient.generateJson(tier,
                 KoreanNamePrompt.INSTRUCTIONS, input, KoreanNamePrompt.format(), maxTokens, 0.0));
         try {
-            AiResult ai = future.get(props.getTimeoutSeconds(), TimeUnit.SECONDS);
+            AiResult ai = future.get(timeoutSeconds, TimeUnit.SECONDS);
             Map<String, String> originals = new LinkedHashMap<>();
             chunk.forEach(e -> originals.put(e.getKey(), e.getValue()));
             Map<String, String> parsed = parse(jsonMapper, ai.text(), originals);
