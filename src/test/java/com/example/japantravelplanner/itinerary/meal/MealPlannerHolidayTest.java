@@ -119,4 +119,28 @@ class MealPlannerHolidayTest {
         assertThat(meals.lunch().found()).isTrue();
         assertThat(meals.lunch().chosen().restaurant().getName()).isEqualTo("시내 식당");
     }
+
+    @Test
+    void 그날_관광지_어디에도_식당이_없으면_숙소_근처에서_점심() {
+        // 11-29 미야지마: 섬·미야지마구치 모두 식당 데이터가 없다
+        var gf = new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+        var island = new com.example.japantravelplanner.itinerary.candidate.ScoredAttraction(
+                com.example.japantravelplanner.attraction.entity.Attraction.builder().id(1L).name("섬 신사")
+                        .location(gf.createPoint(new org.locationtech.jts.geom.Coordinate(139.70, 35.80))).build(),
+                TripZone.SHINJUKU, 5.0);
+        var hotelRestaurant = com.example.japantravelplanner.restaurant.entity.Restaurant.builder().id(7L)
+                .name("숙소 근처 식당").genre("お好み焼き").ratingVal(3.6).build();
+        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), any(), anyInt(), any()))
+                .thenReturn(List.of());
+        when(finder.find(eq(HOTEL.lat()), eq(HOTEL.lng()), eq(Meal.LUNCH), anyInt(), any(FoodFilter.class), any(), anyInt(), any()))
+                .thenReturn(List.of(new com.example.japantravelplanner.itinerary.meal.RestaurantCandidate(hotelRestaurant, 200, 3.6, false)));
+        DayZone day = new DayZone(2, DATE, TripZone.SHINJUKU, List.of(island));
+        DayRoute route = new DayRoute(day, List.of(island), List.of(), null, List.of(), List.of(), null, 0);
+        DayWindow window = new DayWindow(LocalTime.of(9, 30), LocalTime.of(21, 0), true, false);
+
+        DayMeals meals = planner.plan(route, HOTEL, window, new MealBudget(3100, 5700),
+                new FoodFilter(Set.of(), Set.of(), false), new MealHistory());
+
+        assertThat(meals.lunch().chosen().restaurant().getName()).isEqualTo("숙소 근처 식당");
+    }
 }

@@ -47,6 +47,13 @@ public class MealPlanner {
         if (lunch != null && !lunch.found()) {
             lunch = lunchNearOtherStops(route, lunch, budget, filter, history, date);
         }
+        // 그래도 없으면 숙소 근처에서 (관광을 마치고 나와서 늦은 점심, DayScheduler 가 순서를 바꾼다).
+        // 11-29: 미야지마는 섬·미야지마구치 모두 식당 데이터가 없다
+        if (lunch != null && !lunch.found() && hotel != null
+                && GeoUtils.distanceMeters(lunch.anchor().lat(), lunch.anchor().lng(), hotel.lat(), hotel.lng()) > HOTEL_FALLBACK_METERS) {
+            PlannedMeal nearHotel = pick(Meal.LUNCH, hotel, budget, filter, history, date);
+            if (nearHotel.found()) lunch = nearHotel;
+        }
         PlannedMeal dinner = window.dinner()
                 ? pick(Meal.DINNER, dinnerAnchor(route, hotel), budget, filter, history, date)
                 : null;

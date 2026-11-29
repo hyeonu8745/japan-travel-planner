@@ -1,5 +1,6 @@
 package com.example.japantravelplanner.itinerary.planner;
 
+import com.example.japantravelplanner.global.util.GeoUtils;
 import com.example.japantravelplanner.itinerary.candidate.DayZone;
 import com.example.japantravelplanner.itinerary.candidate.ScoredAttraction;
 import com.example.japantravelplanner.itinerary.travel.LegMode;
@@ -95,7 +96,17 @@ public class DayScheduler {
             spares.add(attractionItem(a, points, stayMultiplier));
         }
 
-        Context ctx = context(points, options, toMinutes(window.start()), toMinutes(window.end()));
+        // 점심 식당이 그날 관광지 어디와도 멀면(섬·산처럼 근처에 식당이 없어 숙소 쪽에서 먹는 날)
+        // 관광을 모두 마치고 나와서 늦은 점심 (11-29 사용자 결정: 미야지마는 섬에서 나와 늦은 점심)
+        boolean lateLunch = plan.lunch != null && isAwayFromStops(meals.lunch(), plan);
+        if (lateLunch) {
+            plan.morning.addAll(plan.afternoon);
+            plan.afternoon.clear();
+            warnings.add("관광지 근처에 식당이 없어 관광을 마치고 나와서 늦은 점심을 먹어요.");
+        }
+
+        Context ctx = context(points, options, toMinutes(window.start()), toMinutes(window.end()),
+                lateLunch ? LATE_LUNCH_LATEST : DayWindow.LUNCH_LATEST);
 
         // ② 시간이 안 맞으면 고치기
         List<Item> droppedItems = new ArrayList<>();
@@ -126,7 +137,7 @@ public class DayScheduler {
 
         // ④ 결과
         Sim finalSim = simulate(plan, ctx);
-        if (finalSim.lunchLate) warnings.add("점심 시간이 13:30을 넘겼어요.");
+        if (finalSim.lunchLate) warnings.add("점심 시간이 " + toTime(ctx.lunchLatest) + "을 넘겼어요.");
         if (finalSim.dinnerLate) warnings.add("저녁 시간이 20:00을 넘겼어요.");
         if (finalSim.endExceeded) warnings.add("일정이 " + window.end() + "을 넘겨 끝나요.");
 
@@ -171,7 +182,8 @@ public class DayScheduler {
             sequence.add(new Item(item.type(), null, null, index, item.stayMinutes(), 0));
         }
 
-        Sim sim = simulateSequence(sequence, context(points, options, toMinutes(windowStart), toMinutes(windowEnd)));
+        Sim sim = simulateSequence(sequence, context(points, options, toMinutes(windowStart), toMinutes(windowEnd),
+                DayWindow.LUNCH_LATEST));
 
         List<String> warnings = new ArrayList<>();
         if (sim.lunchLate) warnings.add("점심 시간이 13:30을 넘겼어요.");
@@ -190,13 +202,13 @@ public class DayScheduler {
      * 이동 시간 표. 하루 도보 제한이 있으면 걷는 기준 0분으로 만든 탈것 표도 같이 둔다
      * (탈것 표도 아주 가까운 곳은 걷는 쪽이 빨라서 걷기로 남는다)
      */
-    private Context context(List<TravelPoint> points, TravelOptions options, int start, int end) {
+    private Context context(List<TravelPoint> points, TravelOptions options, int start, int end, int lunchLatest) {
         TravelMatrix matrix = travelTimeService.buildMatrix(points, options.mode(), options.walkThresholdMinutes());
         if (options.dailyWalkMeters() == null) {
-            return new Context(matrix, null, Integer.MAX_VALUE, start, end);
+            return new Context(matrix, null, Integer.MAX_VALUE, start, end, lunchLatest);
         }
         TravelMatrix rides = travelTimeService.buildMatrix(points, options.mode(), 0);
-        return new Context(matrix, rides, options.dailyWalkMeters(), start, end);
+        return new Context(matrix, rides, options.dailyWalkMeters(), start, end, lunchLatest);
     }
 
     /** 계획대로 하루를 보냈을 때의 시각표와 문제점 */
@@ -225,7 +237,7 @@ public class DayScheduler {
 
             if (item.type == StopType.LUNCH) {
                 begin = Math.max(arrive, DayWindow.LUNCH_EARLIEST);
-                if (begin > DayWindow.LUNCH_LATEST) lunchLate = true;
+                if (begin > ctx.lunchLatest) lunchLate = true;
             } else if (item.type == StopType.DINNER) {
                 begin = Math.max(arrive, DayWindow.DINNER_EARLIEST);
                 if (begin > DayWindow.DINNER_LATEST) dinnerLate = true;
@@ -344,6 +356,18 @@ public class DayScheduler {
         return plan;
     }
 
+    /** 늦은 점심을 허용하는 시각 (관광을 마치고 나와서 먹는 날) */
+    static final int LATE_LUNCH_LATEST = 15 * 60;
+
+    /** 점심 식당이 그날 모든 관광지에서 3km 넘게 떨어졌는지 */
+    private static boolean isAwayFromStops(PlannedMeal lunch, Plan plan) {
+        Restaurant r = lunch.chosen().restaurant();
+        if (r.getLocation() == null || plan.attractions().isEmpty()) return false;
+        double lat = r.getLocation().getY(), lng = r.getLocation().getX();
+        return plan.attractions().stream().allMatch(i ->
+                GeoUtils.distanceMeters(lat, lng, i.attraction.lat(), i.attraction.lng()) > MealPlanner.HOTEL_FALLBACK_METERS);
+    }
+
     private static boolean isMustSee(Item item) {
         return item.attraction != null && Boolean.TRUE.equals(item.attraction.attraction().getMustSee());
     }
@@ -460,7 +484,7 @@ public class DayScheduler {
      * @param rides      걷는 기준 0분으로 만든 탈것 표 (하루 도보 제한이 없으면 null)
      * @param walkBudget 하루에 걸을 최대 거리(미터)
      */
-    private record Context(TravelMatrix matrix, TravelMatrix rides, int walkBudget, int start, int end) {
+    private record Context(TravelMatrix matrix, TravelMatrix rides, int walkBudget, int start, int end, int lunchLatest) {
     }
 
     /** 일정 항목 하나. pointIndex는 이동 시간 표의 번호 */

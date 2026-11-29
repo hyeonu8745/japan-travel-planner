@@ -429,4 +429,21 @@ class DaySchedulerTest {
 
         assertThat(day.dropped()).extracting(DroppedStop::name).first().isEqualTo("약한곳");
     }
+
+    @Test
+    void 점심_식당이_관광지에서_멀면_관광을_마치고_나와서_늦은_점심() {
+        // 11-29 미야지마: 섬 근처에 식당이 없어 숙소 쪽 식당 → 섬 관광을 다 하고 나와서 먹는다
+        ScoredAttraction shrine = spot(71, "섬 신사", "tourist_attraction", 35.7900, 139.7020, 5.4);
+        ScoredAttraction view = spot(72, "섬 전망대", "tourist_attraction", 35.7920, 139.7040, 4.9);
+        PlannedMeal hotelLunch = meal(Meal.LUNCH, "숙소 근처 점심", 35.6950, 139.7015);
+
+        ScheduledDay day = scheduler.schedule(route(List.of(shrine), List.of(view), null),
+                new DayMeals(hotelLunch, null), window("09:30", "21:00", true, false),
+                HOTEL, transit, 1.0);
+
+        assertThat(names(day)).containsExactly("섬 신사", "섬 전망대", "숙소 근처 점심");
+        assertThat(find(day, StopType.LUNCH).arrival()).isBeforeOrEqualTo(LocalTime.of(15, 0));
+        assertThat(day.warnings()).anyMatch(w -> w.contains("늦은 점심"));
+        assertThat(day.dropped()).isEmpty();
+    }
 }
