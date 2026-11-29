@@ -134,8 +134,10 @@ public class ItineraryPlanner {
             var dayTrip = DayTrips.routeOf(trip, day.zone());
             // 하루 관광지 수는 여행 속도의 수 (야경 포함), 당일치기 날은 2~3곳. 저녁 전 빈 시간을 관광지로 채우지 않는다 (11-22)
             int limit = dayTrip.isPresent() ? trip.getTravelPace().dayTripAttractions() : trip.getTravelPace().attractionsPerDay();
+            // 하루를 쓰는 테마파크 날은 야경을 넣지 않는다 (11-29: USJ 7시간 뒤 사키시마 전망대까지 들어갔다)
+            ScoredAttraction night = parkDay ? null : nights.get(day.dayNumber());
             DayRoute route = routeOptimizer.optimize(day, start, trip.getTravelPace(), options,
-                    nights.get(day.dayNumber()), nightIds, limit, false);
+                    night, nightIds, limit, false);
             DayMeals meals = mealPlanner.plan(route, start, window, budget, filter, history);
             ScheduledDay scheduled = dayScheduler.schedule(route, meals, window, start, options,
                     trip.getTravelPace().getStayMultiplier());
@@ -175,18 +177,22 @@ public class ItineraryPlanner {
         return new ScheduledDay(day.dayNumber(), day.date(), day.zone(), day.stops(), day.dropped(), List.copyOf(warnings));
     }
 
-    /** 앞 날짜에 들어간 관광지, 같은 가게의 다른 지점(忍者体験カフェ原宿 ↔ 浅草), 그날 문을 닫는 곳을 후보에서 뺀다 */
+    /**
+     * 칸을 채우는 최소 점수 (11-29). 꼭 가는 곳이 아니고 이보다 낮으면 하루 관광지 수를 채우려고 넣지 않고 빈 시간으로 둔다
+     * (히로시마 도쇼구·시라카미 신사, 후쿠오카 솔라리아 플라자처럼 그 지역에 좋은 후보가 모자랄 때 들어가던 곳)
+     */
+    static final double MIN_FILL_SCORE = 4.5;
+
+    /** 앞 날짜에 들어간 관광지, 같은 가게의 다른 지점(忍者体験カフェ原宿 ↔ 浅草), 그날 문을 닫는 곳, 약한 후보를 후보에서 뺀다 */
     static DayZone withoutUsed(DayZone day, Set<Long> usedIds, Set<String> usedBrands) {
-        if (usedIds.isEmpty() && day.candidates().stream().noneMatch(c -> SeasonalClosures.closedOn(c.attraction(), day.date()))) {
-            return day;
-        }
-        return new DayZone(day.dayNumber(), day.date(), day.zone(),
-                day.candidates().stream()
+        List<ScoredAttraction> kept = day.candidates().stream()
+                        .filter(c -> Boolean.TRUE.equals(c.attraction().getMustSee()) || c.score() >= MIN_FILL_SCORE)
                         .filter(c -> !SeasonalClosures.closedOn(c.attraction(), day.date()))   // 그날 닫는 곳 (11-22)
                         .filter(c -> !usedIds.contains(c.attraction().getId()))
                         .filter(c -> !usedBrands.contains(BrandKey.of(c.attraction().getName())))
-                        .toList(),
-                day.partner());
+                        .toList();
+        if (kept.size() == day.candidates().size()) return day;   // 뺄 것이 없으면 그대로
+        return new DayZone(day.dayNumber(), day.date(), day.zone(), kept, day.partner());
     }
 
     /**

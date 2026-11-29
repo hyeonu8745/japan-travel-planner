@@ -35,6 +35,17 @@ public class DayZonePlanner {
     /**
      * @param compact true면 가까운 곳 위주 (후보를 점수순으로만), false면 지역 안에서 종류·위치를 섞는다
      */
+    /** 아주 유명한 곳의 위키 인기도 기준 */
+    static final int FAMOUS_POPULARITY = 50;
+    /** 아주 유명한 곳이 있는 지역 점수 가산 (관광지 두 곳 점수 정도: 관광지가 적은 섬 지역도 고르게) */
+    static final double FAMOUS_ZONE_BONUS = 12.0;
+
+    static boolean isFamous(ScoredAttraction c) {
+        Integer p = c.attraction().getPopularity();
+        // 꼭 가는 곳이면서 인기 높은 곳만 (11-29: 꼭 가는 곳이 아닌 호류지 때문에 나라공원 대신 이카루가가 골라졌다)
+        return Boolean.TRUE.equals(c.attraction().getMustSee()) && p != null && p >= FAMOUS_POPULARITY;
+    }
+
     public List<DayZone> plan(List<ScoredAttraction> scored, LocalDate startDate, int days, int perDay,
                               Collection<Interest> interests, List<PreferenceConstraint> constraints,
                               double hotelLat, double hotelLng, boolean compact) {
@@ -68,6 +79,11 @@ public class DayZonePlanner {
         Map<TripZone, Double> zoneScore = new EnumMap<>(TripZone.class);
         for (var entry : byZone.entrySet()) {
             double sum = entry.getValue().stream().limit(perDay).mapToDouble(ScoredAttraction::score).sum();
+            // 아주 유명한 곳(인기도 50 이상: 이쓰쿠시마 신사·금각사·기요미즈데라 등)이 있는 지역은 관광지가 적어도 고른다
+            // (11-29: 히로시마 3일에 미야지마가 상위 4곳 점수 합이 작아 빠졌다)
+            if (entry.getValue().stream().anyMatch(DayZonePlanner::isFamous)) {
+                sum += FAMOUS_ZONE_BONUS;
+            }
             if (entry.getKey().isRemote()
                     && !interests.contains(Interest.NIGHT_VIEW) && !interests.contains(Interest.SHOPPING)) {
                 sum *= 0.5;

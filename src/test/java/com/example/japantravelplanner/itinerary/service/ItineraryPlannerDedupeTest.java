@@ -47,4 +47,20 @@ class ItineraryPlannerDedupeTest {
 
         assertThat(ItineraryPlanner.withoutUsed(day, Set.of(), Set.of())).isSameAs(day);
     }
+
+    private static ScoredAttraction scored(long id, String name, double score, boolean mustSee) {
+        return new ScoredAttraction(Attraction.builder().id(id).name(name).types("tourist_attraction").mustSee(mustSee).build(),
+                TripZone.SHINJUKU, score);
+    }
+
+    @Test
+    void 점수_낮은_약한_곳은_채우기_후보에서_빠지고_꼭_가는_곳은_남는다() {
+        // 11-29 히로시마: 점수 낮은 작은 신사들이 빈 시간을 채웠다
+        ScoredAttraction weak = scored(1, "白神社", ItineraryPlanner.MIN_FILL_SCORE - 0.1, false);
+        ScoredAttraction weakMust = scored(2, "本通", ItineraryPlanner.MIN_FILL_SCORE - 0.1, true);
+        ScoredAttraction good = scored(3, "広島城", 5.2, false);
+        DayZone day = new DayZone(2, LocalDate.of(2026, 12, 2), TripZone.SHINJUKU, List.of(weak, weakMust, good));
+
+        assertThat(ItineraryPlanner.withoutUsed(day, Set.of(), Set.of()).candidates()).containsExactly(weakMust, good);
+    }
 }

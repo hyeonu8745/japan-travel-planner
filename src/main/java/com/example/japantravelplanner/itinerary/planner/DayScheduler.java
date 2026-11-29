@@ -261,20 +261,19 @@ public class DayScheduler {
     }
 
     /**
-     * 점수 낮은 관광지부터 하나씩 빼보고, 문제가 줄어드는 첫 번째를 고른다.
+     * 꼭 가는 곳이 아닌 곳 → 점수 낮은 관광지부터 (오전·오후 상관없이) 하나씩 빼보고, 문제가 줄어드는 첫 번째를 고른다.
      * 어떤 관광지를 빼도 나아지지 않으면(식사 시간 대기 때문 등) 야경 장소를 뺀다.
      * 더 뺄 것이 없으면 null
      */
     private Plan dropOne(Plan plan, Sim current, Context ctx, List<DroppedStop> dropped, List<Item> droppedItems) {
-        List<Item> candidates = new ArrayList<>();
-        if (plan.lunch != null) {
-            candidates.addAll(ascendingByScore(plan.afternoon));   // 점심 뒤(오후)부터
-            candidates.addAll(ascendingByScore(plan.morning));
-        } else {
-            List<Item> all = new ArrayList<>(plan.morning);
-            all.addAll(plan.afternoon);
-            candidates.addAll(ascendingByScore(all));
-        }
+        // 오전·오후 상관없이 꼭 가는 곳이 아닌 곳 → 점수 낮은 곳부터 (11-29: 오후부터 빼서 신주쿠교엔이 빠지고
+        // 오전의 약한 곳이 남았다). 같은 점수면 오후 것부터
+        List<Item> all = new ArrayList<>(plan.afternoon);
+        all.addAll(plan.morning);
+        List<Item> candidates = new ArrayList<>(all.stream()
+                .sorted(Comparator.comparing((Item i) -> Boolean.TRUE.equals(i.attraction.attraction().getMustSee()))
+                        .thenComparingDouble(i -> i.attraction.score()))
+                .toList());
         if (plan.night != null) candidates.add(plan.night);
 
         for (Item candidate : candidates) {
@@ -309,17 +308,44 @@ public class DayScheduler {
                         best = trial;
                     }
                 }
+                Item swappedOut = null;
+                if (best == null && isMustSee(item)) {
+                    // 꼭 가는 곳은 자리가 없으면 꼭 가는 곳이 아닌 곳 하나와 바꿔본다 (점수 낮은 곳부터)
+                    // 11-29: 마지막 날 신주쿠교엔(오후)이 빠지고 오전의 약한 곳이 남았다
+                    for (Item weak : ascendingByScore(plan.attractions())) {
+                        if (isMustSee(weak)) continue;
+                        Plan base = plan.without(weak);
+                        for (Plan trial : insertions(base, item)) {
+                            Sim sim = simulate(trial, ctx);
+                            if (sim.problems() == 0 && !sim.lunchLate && sim.end < bestEnd) {
+                                bestEnd = sim.end;
+                                best = trial;
+                            }
+                        }
+                        if (best != null) {
+                            swappedOut = weak;
+                            break;
+                        }
+                    }
+                }
                 if (best != null) {
                     plan = best;
                     remaining.remove(item);
                     String name = item.attraction.attraction().getName();
                     dropped.removeIf(d -> d.name().equals(name) && d.reason() == DropReason.TIME_SHORTAGE);
+                    if (swappedOut != null) {
+                        dropped.add(new DroppedStop(swappedOut.attraction.attraction().getName(), DropReason.TIME_SHORTAGE));
+                    }
                     log.debug("[Schedule] 뺀 관광지를 다시 넣음: {}", name);
                     restored = true;
                 }
             }
         }
         return plan;
+    }
+
+    private static boolean isMustSee(Item item) {
+        return item.attraction != null && Boolean.TRUE.equals(item.attraction.attraction().getMustSee());
     }
 
     /** 관광지 하나를 넣을 수 있는 모든 자리 (점심이 있으면 점심 앞·뒤 모두) */
@@ -471,6 +497,13 @@ public class DayScheduler {
             all.addAll(afternoon);
             if (dinner != null) all.add(dinner);
             if (night != null) all.add(night);
+            return all;
+        }
+
+        /** 오전·오후 관광지 (야경 제외) */
+        List<Item> attractions() {
+            List<Item> all = new ArrayList<>(morning);
+            all.addAll(afternoon);
             return all;
         }
 

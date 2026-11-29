@@ -90,4 +90,33 @@ class MealPlannerHolidayTest {
         assertThat(meals.dinner().found()).isTrue();
         assertThat(meals.dinner().chosen().restaurant().getName()).isEqualTo("숙소 옆 식당");
     }
+
+    @Test
+    void 점심_위치_근처에_식당이_없으면_그날_다른_관광지_근처에서_찾는다() {
+        // 11-29 교토 2일차: 金閣寺 근처 1.5km 안에 식당 자료가 없어 점심이 빠졌다
+        var gf = new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+        var temple = new com.example.japantravelplanner.itinerary.candidate.ScoredAttraction(
+                com.example.japantravelplanner.attraction.entity.Attraction.builder().id(1L).name("산속 절")
+                        .location(gf.createPoint(new org.locationtech.jts.geom.Coordinate(139.70, 35.755))).build(),
+                TripZone.SHINJUKU, 5.0);
+        var town = new com.example.japantravelplanner.itinerary.candidate.ScoredAttraction(
+                com.example.japantravelplanner.attraction.entity.Attraction.builder().id(2L).name("시내 관광지")
+                        .location(gf.createPoint(new org.locationtech.jts.geom.Coordinate(139.70, 35.85))).build(),
+                TripZone.SHINJUKU, 5.0);
+        var townRestaurant = com.example.japantravelplanner.restaurant.entity.Restaurant.builder().id(8L)
+                .name("시내 식당").genre("そば").ratingVal(3.6).build();
+        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), any(), anyInt(), any()))
+                .thenReturn(List.of());
+        when(finder.find(eq(35.85), eq(139.70), eq(Meal.LUNCH), anyInt(), any(FoodFilter.class), any(), anyInt(), any()))
+                .thenReturn(List.of(new com.example.japantravelplanner.itinerary.meal.RestaurantCandidate(townRestaurant, 200, 3.6, false)));
+        DayZone day = new DayZone(2, DATE, TripZone.SHINJUKU, List.of(temple, town));
+        DayRoute route = new DayRoute(day, List.of(temple), List.of(town), null, List.of(), List.of(), null, 0);
+        DayWindow window = new DayWindow(LocalTime.of(9, 30), LocalTime.of(21, 0), true, false);
+
+        DayMeals meals = planner.plan(route, HOTEL, window, new MealBudget(3100, 5700),
+                new FoodFilter(Set.of(), Set.of(), false), new MealHistory());
+
+        assertThat(meals.lunch().found()).isTrue();
+        assertThat(meals.lunch().chosen().restaurant().getName()).isEqualTo("시내 식당");
+    }
 }

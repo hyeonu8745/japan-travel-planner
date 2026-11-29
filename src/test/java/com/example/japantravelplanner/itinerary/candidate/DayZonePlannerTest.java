@@ -154,4 +154,19 @@ class DayZonePlannerTest {
         assertThat(days.get(0).candidates()).extracting(c -> c.attraction().getName()).contains("新宿ゲームセンター");
         assertThat(days.get(1).zone()).isEqualTo(TripZone.GINZA_TOKYO);
     }
+
+    @Test
+    void 아주_유명한_곳은_꼭_가는_곳이면서_인기가_높아야_한다() {
+        // 11-29: 미야지마(厳島神社)는 관광지가 적어 지역 점수에서 밀렸고, 꼭 가는 곳이 아닌 法隆寺 가산 때문에 나라공원이 밀렸다
+        ScoredAttraction itsukushima = new ScoredAttraction(Attraction.builder().id(71L).name("厳島神社")
+                .mustSee(true).popularity(70).build(), TripZone.SHINJUKU, 5.4);
+        ScoredAttraction horyuji = new ScoredAttraction(Attraction.builder().id(72L).name("法隆寺")
+                .mustSee(false).popularity(54).build(), TripZone.SHINJUKU, 5.2);
+        ScoredAttraction small = new ScoredAttraction(Attraction.builder().id(73L).name("작은 신사")
+                .mustSee(true).popularity(10).build(), TripZone.SHINJUKU, 4.9);
+
+        assertThat(DayZonePlanner.isFamous(itsukushima)).isTrue();
+        assertThat(DayZonePlanner.isFamous(horyuji)).isFalse();
+        assertThat(DayZonePlanner.isFamous(small)).isFalse();
+    }
 }

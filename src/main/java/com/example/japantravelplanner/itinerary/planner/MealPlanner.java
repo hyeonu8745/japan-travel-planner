@@ -42,6 +42,11 @@ public class MealPlanner {
         PlannedMeal lunch = window.lunch()
                 ? pick(Meal.LUNCH, lunchAnchor(route, hotel), budget, filter, history, date)
                 : null;
+        // 점심 위치 근처(3km 안)에 식당이 없으면 그날 다른 관광지 근처에서 (점심 위치에서 가까운 곳부터).
+        // 11-29: 교토 료안지·금각사 사이 3km 안에 식당 데이터가 없어 점심이 통째로 빠졌다
+        if (lunch != null && !lunch.found()) {
+            lunch = lunchNearOtherStops(route, lunch, budget, filter, history, date);
+        }
         PlannedMeal dinner = window.dinner()
                 ? pick(Meal.DINNER, dinnerAnchor(route, hotel), budget, filter, history, date)
                 : null;
@@ -55,6 +60,21 @@ public class MealPlanner {
 
         log.info("[Meal] DAY{} 점심 {} / 저녁 {}", route.day().dayNumber(), label(lunch), label(dinner));
         return new DayMeals(lunch, dinner);
+    }
+
+    /** 그날 관광지들 근처에서 점심을 다시 찾는다. 처음 위치와 3km 안인 곳은 이미 찾아본 셈이라 건너뛴다 */
+    private PlannedMeal lunchNearOtherStops(DayRoute route, PlannedMeal notFound, MealBudget budget,
+                                            FoodFilter filter, MealHistory history, LocalDate date) {
+        TravelPoint anchor = notFound.anchor();
+        List<ScoredAttraction> stops = new ArrayList<>(route.morning());
+        stops.addAll(route.afternoon());
+        stops.sort(Comparator.comparingDouble(a -> GeoUtils.distanceMeters(anchor.lat(), anchor.lng(), a.lat(), a.lng())));
+        for (ScoredAttraction stop : stops) {
+            if (GeoUtils.distanceMeters(anchor.lat(), anchor.lng(), stop.lat(), stop.lng()) <= HOTEL_FALLBACK_METERS) continue;
+            PlannedMeal near = pick(Meal.LUNCH, point("점심 기준(다른 관광지)", stop), budget, filter, history, date);
+            if (near.found()) return near;
+        }
+        return notFound;
     }
 
     /** 저녁 위치가 숙소에서 이보다 멀 때만 숙소 근처에서 다시 찾는다 (식당 검색의 가장 넓은 반경) */

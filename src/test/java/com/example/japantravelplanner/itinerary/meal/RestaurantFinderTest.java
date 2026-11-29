@@ -34,6 +34,20 @@ class RestaurantFinderTest {
     }
 
     @Test
+    void 소프트크림_와플_가게도_디저트만_파는_곳이다() {
+        // 11-29 오타루 점심에 소프트크림 가게가 뽑혔다
+        assertThat(RestaurantFinder.isSnackOnly(Set.of("ソフトクリーム", "アイスクリーム"))).isTrue();
+        assertThat(RestaurantFinder.isSnackOnly(Set.of("ワッフル", "パンケーキ"))).isTrue();
+        assertThat(RestaurantFinder.isSnackOnly(Set.of("シュークリーム", "わらび餅"))).isTrue();
+    }
+
+    @Test
+    void 체인_패스트푸드는_점심_후보로_남는다() {
+        // 패스트푸드로 점심을 먹는 사람도 많아 빼지 않는다 (11-29 사용자 의견)
+        assertThat(RestaurantFinder.isSnackOnly(Set.of("ハンバーガー", "ファーストフード"))).isFalse();
+    }
+
+    @Test
     void 카페라도_식사가_섞이면_후보다() {
         assertThat(RestaurantFinder.isSnackOnly(Set.of("カフェ", "パスタ"))).isFalse();
         assertThat(RestaurantFinder.isSnackOnly(Set.of("ラーメン", "つけ麺", "餃子"))).isFalse();

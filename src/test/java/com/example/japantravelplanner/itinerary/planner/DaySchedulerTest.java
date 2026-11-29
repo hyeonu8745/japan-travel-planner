@@ -391,4 +391,42 @@ class DaySchedulerTest {
         assertThat(after - before).isLessThanOrEqualTo(DayScheduler.MAX_FILL_DETOUR_MINUTES);
     }
 
+
+    // ── 꼭 가는 곳 우선 (11-29 지역 테스트) ──
+
+    private static ScoredAttraction must(long id, String name, String types, double lat, double lng, double score) {
+        Attraction a = Attraction.builder().id(id).name(name).types(types).mustSee(true)
+                .location(GF.createPoint(new Coordinate(lng, lat))).build();
+        return new ScoredAttraction(a, TripZone.SHINJUKU, score);
+    }
+
+    @Test
+    void 시간이_모자라면_꼭_가는_곳은_남기고_약한_곳을_뺀다() {
+        // 11-29 도쿄 마지막 날(09:30~13:30): 오후의 新宿御苑(꼭)이 빠지고 오전의 약한 두 곳이 남았다
+        ScoredAttraction weak1 = spot(51, "전망실", "tourist_attraction", 35.6896, 139.6921, 4.9);
+        ScoredAttraction weak2 = spot(52, "체험공방", "tourist_attraction", 35.6930, 139.7000, 5.0);
+        ScoredAttraction gyoen = must(53, "新宿御苑", "park", 35.6852, 139.7100, 5.7);
+
+        ScheduledDay day = scheduler.schedule(route(List.of(weak1, weak2), List.of(gyoen), null),
+                new DayMeals(lunch, null), window("09:30", "13:30", true, false),
+                HOTEL, transit, 1.0);
+
+        assertThat(names(day)).contains("新宿御苑", "점심집");
+        assertThat(day.dropped()).extracting(DroppedStop::name).doesNotContain("新宿御苑").isNotEmpty();
+        assertThat(day.stops().get(day.stops().size() - 1).departure()).isBeforeOrEqualTo(LocalTime.of(13, 30));
+    }
+
+    @Test
+    void 뺄_때는_오전_오후_상관없이_점수_낮은_곳부터() {
+        ScoredAttraction low = spot(61, "약한곳", "museum", 35.6926, 139.7008, 4.0);
+        ScoredAttraction m2 = spot(62, "박물관2", "museum", 35.6938, 139.7046, 4.9);
+        ScoredAttraction m3 = spot(63, "박물관3", "museum", 35.6930, 139.6995, 4.8);
+        ScoredAttraction m4 = spot(64, "박물관4", "museum", 35.6941, 139.7048, 4.7);
+
+        ScheduledDay day = scheduler.schedule(route(List.of(low, m2), List.of(m3, m4), null),
+                new DayMeals(lunch, null), window("09:30", "16:00", true, false),
+                HOTEL, transit, 1.0);
+
+        assertThat(day.dropped()).extracting(DroppedStop::name).first().isEqualTo("약한곳");
+    }
 }
