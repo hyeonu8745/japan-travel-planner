@@ -8,7 +8,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Collection;
@@ -53,6 +52,15 @@ public class UsageRecorder {
         insert(kind, detail, units, null, null, policy.price(kind) * units);
     }
 
+    /** 정해진 사용자로 0원짜리 표시 남기기 (링크 찾기 횟수 등) */
+    public void markFor(Long userId, UsageKind kind) {
+        UsageContext c = UsageContext.current();
+        UsageContext.with(new UsageContext(userId, c.tripId(), c.feature()), () -> {
+            insert(kind, null, 1, null, null, 0);
+            return null;
+        });
+    }
+
     /** 상한에 걸림 (429) */
     public void limitHit(String message) {
         insert(UsageKind.LIMIT_HIT, cut(message, 60), 1, null, null, 0);
@@ -61,9 +69,7 @@ public class UsageRecorder {
     /** 이 사용자가 오늘(정책 시간대) 이 종류를 몇 번 썼는지 */
     public long countToday(Long userId, Collection<UsageKind> kinds) {
         if (userId == null || kinds.isEmpty()) return 0;
-        ZoneId zone = ZoneId.of(policy.getZone());
-        LocalDateTime start = LocalDate.now(clock.withZone(zone)).atStartOfDay(zone)
-                .withZoneSameInstant(clock.getZone()).toLocalDateTime();
+        LocalDateTime start = DayBoundary.startOfToday(clock, ZoneId.of(policy.getZone()), clock.getZone());
         String in = String.join(",", kinds.stream().map(k -> "'" + k.name() + "'").toList());
         Long n = jdbc.queryForObject("SELECT count(*) FROM usage_events WHERE user_id = ? AND kind IN (" + in
                 + ") AND created_at >= ?", Long.class, userId, start);

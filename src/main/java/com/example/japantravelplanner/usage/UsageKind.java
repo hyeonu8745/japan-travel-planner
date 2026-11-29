@@ -23,6 +23,8 @@ public enum UsageKind {
     GOOGLE_GEOCODE,
     /** Google 길찾기 (도보 시간, 꺼져 있음) */
     GOOGLE_ROUTES,
+    /** 구글 지도 링크로 장소 찾기 1번 (Google 호출은 따로 기록, 하루 상한 세기용 0원) */
+    LINK_LOOKUP,
     /** 상한에 걸림 (429) — detail = 기능 */
     LIMIT_HIT
 }

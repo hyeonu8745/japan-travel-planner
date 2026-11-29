@@ -54,7 +54,7 @@ import java.util.Set;
  *  ② 설명 (트랜잭션 밖): Terra가 하루 설명을 쓴다. 실패해도 일정은 정상
  *  ③ 저장 (트랜잭션): 새 버전으로 저장하고 여행 상태를 GENERATED로. 채팅에 "이렇게 짰어요" 요약을 남긴다 (서버가 쓰는 글, AI 아님)
  *
- * 다시 만들면 새 버전이 쌓인다. 같은 여행을 동시에 만들 수 없고, 여행당 24시간에 5번까지 만들 수 있다.
+ * 다시 만들면 새 버전이 쌓인다. 같은 여행을 동시에 만들 수 없고, 여행당 하루(한국 시간 자정부터)에 5번까지 만들 수 있다.
  */
 @Slf4j
 @Service
@@ -66,6 +66,14 @@ public class ItineraryGenerationService {
     // 여행 하나당 24시간 안에 AI로 만들 수 있는 횟수 (AI 비용 대책). 요금제별로 바꿀 수 있게 설정으로 뺐다
     @Value("${app.itinerary.daily-generation-limit:5}")
     private int dailyGenerationLimit = DAILY_GENERATION_LIMIT;
+
+    // 하루 = 한국 시간 자정부터 (11-29, app.policy.zone). 없으면(테스트) 한국 시간
+    private com.example.japantravelplanner.usage.UsagePolicy usagePolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsagePolicy(com.example.japantravelplanner.usage.UsagePolicy usagePolicy) {
+        this.usagePolicy = usagePolicy;
+    }
 
     private final TripRepository tripRepository;
     private final TripPreferenceRepository preferenceRepository;
@@ -162,7 +170,8 @@ public class ItineraryGenerationService {
         Trip trip = TripAccess.owned(tripRepository, userId, tripId);
 
         long recent = itineraryRepository.countByTripIdAndSourceAndCreatedAtAfter(
-                tripId, ItinerarySource.GENERATED, LocalDateTime.now().minusHours(24));
+                tripId, ItinerarySource.GENERATED,
+                com.example.japantravelplanner.usage.DayBoundary.startOfTodayForEntities(usagePolicy));
         if (recent >= dailyGenerationLimit) {
             throw new TooManyRequestsException("오늘은 이 여행의 일정을 더 만들 수 없어요. 내일 다시 시도해주세요.");
         }

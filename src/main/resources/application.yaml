@@ -352,8 +352,8 @@ app:
     link-daily-limit: 30         # 구글 지도 링크로 장소 찾기 하루 상한 (사용자마다, 악용 막기)
 
   policy:                        # 비용 정책 (11-29). 숫자는 상용화 때 요금제가 정해지면 바꾼다. 기록은 usage_events (V15)
-    record-usage: true           # AI·Google 호출과 상한 걸림을 기록 (관리자 페이지 사용량·비용)
-    zone: Asia/Seoul             # "하루"를 세는 시간대
+    record-usage: true           # AI·Google 호출과 상한 걸림을 기록 (관리자 페이지 사용량·비용). 끄면 링크·상세·사진 하루 상한도 세지 못한다
+    zone: Asia/Seoul             # "하루 몇 번" 상한(일정 생성·포스터·링크·상세·사진)을 세는 시간대, 자정에 다시. 채팅 시간당·로그인은 지난 N시간
     chat-hourly-limit: 30        # 채팅 메시지 한 시간 상한 (사용자마다)
     google-details-daily-limit: 60   # 장소 상세(리뷰·사진 목록) 하루 상한 (사용자마다, 0 이면 끔)
     google-photo-daily-limit: 200    # 사진 하루 상한 (사용자마다, 0 이면 끔)

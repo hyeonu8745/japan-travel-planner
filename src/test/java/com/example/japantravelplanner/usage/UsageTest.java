@@ -132,4 +132,37 @@ class UsageTest {
         when(request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE)).thenReturn(Map.of("tripId", "x"));
         assertThat(UsageInterceptor.tripId(request)).isNull();
     }
+
+    @Test
+    void 하루_시작은_한국_자정이고_저장_시간대로_바꿔_준다() {
+        // 11-29 16:30 UTC = 11-30 01:30 서울
+        assertThat(DayBoundary.startOfToday(clock, DayBoundary.DEFAULT_ZONE, ZoneOffset.UTC))
+                .isEqualTo(LocalDateTime.of(2026, 11, 29, 15, 0));
+        assertThat(DayBoundary.startOfToday(clock, DayBoundary.DEFAULT_ZONE, DayBoundary.DEFAULT_ZONE))
+                .isEqualTo(LocalDateTime.of(2026, 11, 30, 0, 0));
+        assertThat(DayBoundary.today(clock, DayBoundary.DEFAULT_ZONE)).isEqualTo(java.time.LocalDate.of(2026, 11, 30));
+    }
+
+    @Test
+    void 링크_상한은_사용량_기록으로_센다() {
+        var quota = new com.example.japantravelplanner.place.LinkQuota(2, clock);
+        quota.setRecorder(recorder);
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(), any())).thenReturn(1L, 2L);
+
+        quota.use(7L);   // 1 < 2 → 쓰고 표시
+        ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).update(contains("INSERT INTO usage_events"), args.capture());
+        assertThat(args.getValue()[0]).isEqualTo(7L);
+        assertThat(args.getValue()[3]).isEqualTo("LINK_LOOKUP");
+
+        assertThatThrownBy(() -> quota.use(7L)).isInstanceOf(TooManyRequestsException.class).hasMessageContaining("2번");
+    }
+
+    @Test
+    void 기록이_없으면_링크_상한은_메모리로_한국_날짜마다() {
+        var quota = new com.example.japantravelplanner.place.LinkQuota(1, clock);
+        quota.use(7L);
+        quota.use(8L);   // 사용자마다 따로
+        assertThatThrownBy(() -> quota.use(7L)).isInstanceOf(TooManyRequestsException.class);
+    }
 }

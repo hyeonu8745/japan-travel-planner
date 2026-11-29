@@ -29,11 +29,19 @@ import java.util.concurrent.Executor;
  * detailMode TEXT 면 예전처럼 상세 일정표도 이미지 AI가 글자까지 그린다.
  * 한 장에 수십 초가 걸려서 요청은 바로 202로 돌려주고 따로 그린다 → 화면은 GET으로 상태를 확인.
  * 그림 내용(제목·DAY·장소 이름·시각)은 서버가 일정에서 정하고, AI는 그대로 그리기만 한다 (PosterPromptBuilder).
- * 이미지 AI 호출은 트랜잭션 밖. 여행당 24시간 dailyLimit번.
+ * 이미지 AI 호출은 트랜잭션 밖. 여행당 하루(한국 시간 자정부터) dailyLimit번.
  */
 @Slf4j
 @Service
 public class PosterService {
+
+    // 하루 = 한국 시간 자정부터 (11-29, app.policy.zone). 없으면(테스트) 한국 시간
+    private com.example.japantravelplanner.usage.UsagePolicy usagePolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsagePolicy(com.example.japantravelplanner.usage.UsagePolicy usagePolicy) {
+        this.usagePolicy = usagePolicy;
+    }
 
     private final TripRepository tripRepository;
     private final ItineraryRepository itineraryRepository;
@@ -255,9 +263,10 @@ public class PosterService {
                 poster.getStyle() == null ? PosterStyle.WATERCOLOR : poster.getStyle(), poster.getCharacterDesc());
     }
 
-    /** 이 여행에서 24시간 안에 더 만들 수 있는 묶음 수 */
+    /** 이 여행에서 오늘(한국 시간 자정부터) 더 만들 수 있는 묶음 수 */
     private int remaining(Long tripId) {
-        long used = posterRepository.countUsed(tripId, LocalDateTime.now().minusHours(24));
+        long used = posterRepository.countUsed(tripId,
+                com.example.japantravelplanner.usage.DayBoundary.startOfTodayForEntities(usagePolicy));
         return (int) Math.max(0, props.getDailyLimit() - used);
     }
 
