@@ -293,6 +293,7 @@ public class ChatService {
                 - 알레르기·제외 식품: %s
                 - 이동 제약: %s
                 - 비행기: %s
+                - 조건 화면 취향: %s
                 """.formatted(
                 trip.getStartDate(), trip.getEndDate(), nights, nights + 1,
                 trip.getTravelers(),
@@ -303,7 +304,14 @@ public class ChatService {
                 trip.getAccommodationName(), trip.getAccommodationAddress(),
                 blankToNone(trip.getAllergies()),
                 blankToNone(trip.getMobilityConstraints()),
-                describeFlights(trip));
+                describeFlights(trip),
+                describeTaste(trip));
+    }
+
+    /** 조건 화면에서 고른 취향 (11-29). 고른 것이 없으면 "고르지 않음" */
+    static String describeTaste(Trip trip) {
+        List<String> lines = TasteText.lines(trip.tasteOrNone());
+        return lines.isEmpty() ? "고르지 않음" : String.join(" / ", lines);
     }
 
     /** 여행 조건에 비행기 시각이 있으면 AI가 도착·출발 시각을 다시 묻지 않게 알려준다 */
@@ -409,4 +417,4 @@ public class ChatService {
 
     private record AiTurn(PreferenceChatResult result, String model) {
     }
-}
+}

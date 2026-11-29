@@ -106,7 +106,8 @@ public class AttractionScorer {
         if (a.getGoogleMatchStatus() == GoogleMatchStatus.CLOSED) return false;
         int popularity = a.getPopularity() == null ? 0 : a.getPopularity();
         int reviews = a.getReviewCnt() == null ? 0 : a.getReviewCnt();
-        return popularity >= props.getMinPopularity() || a.isMustSee()
+        // 당일 온천(손으로 고른 곳, 11-29)은 인기도·리뷰가 없어도 후보 (OnsenDays 가 온천 도시 날에 하나 넣는다)
+        return popularity >= props.getMinPopularity() || a.isMustSee() || a.getKind() == AttractionKind.ONSEN
                 || reviews >= props.getMinReviews() || NightSpots.isRepresentative(a);
     }
 
@@ -164,6 +165,14 @@ public class AttractionScorer {
     private List<ScoredAttraction> removeNearDuplicates(List<ScoredAttraction> sorted, boolean keepNightSpots) {
         List<ScoredAttraction> kept = new ArrayList<>();
         for (ScoredAttraction candidate : sorted) {
+            // 당일 온천은 옆 명소와 가까워도 남긴다 (下ん湯 는 金鱗湖 바로 옆, 11-29). 온천끼리만 이름으로 합친다
+            if (candidate.attraction().getKind() == AttractionKind.ONSEN) {
+                boolean sameOnsen = kept.stream().anyMatch(k -> k.attraction().getKind() == AttractionKind.ONSEN
+                        && isNearDuplicate(k.attraction().getName(), k.lat(), k.lng(),
+                        candidate.attraction().getName(), candidate.lat(), candidate.lng()));
+                if (!sameOnsen) kept.add(candidate);
+                continue;
+            }
             if (keepNightSpots && NightSpots.isRepresentative(candidate.attraction())) {
                 // 같은 야경 명소가 두 이름으로 들어 있으면(예전 도쿄 데이터 + 확장 데이터) 점수 높은 하나만
                 boolean sameNightSpot = kept.stream().anyMatch(k -> NightSpots.isRepresentative(k.attraction())
@@ -183,7 +192,7 @@ public class AttractionScorer {
             }
             // 남겨둔 대표 야경 명소는 밤에 따로 가는 곳이라, 거리만 가까운 낮 명소(歌舞伎町 아치 옆 新宿東口の猫)는 지우지 않는다.
             // 이름이 겹치는 같은 장소(お台場海浜公園 + お台場海浜公園の展望デッキ)는 지운다 (v11: 낮·밤에 같은 공원)
-            boolean duplicate = kept.stream().anyMatch(k -> {
+            boolean duplicate = kept.stream().filter(k -> k.attraction().getKind() != AttractionKind.ONSEN).anyMatch(k -> {
                 boolean nameDuplicate = isNearDuplicate(k.attraction().getName(), k.lat(), k.lng(),
                         candidate.attraction().getName(), candidate.lat(), candidate.lng());
                 if (keepNightSpots && NightSpots.isRepresentative(k.attraction())) return nameDuplicate;

@@ -1,5 +1,7 @@
 package com.example.japantravelplanner.itinerary.service;
 
+import com.example.japantravelplanner.itinerary.candidate.OnsenDays;
+
 import com.example.japantravelplanner.attraction.repository.AttractionRepository;
 import com.example.japantravelplanner.itinerary.candidate.AttractionScorer;
 import com.example.japantravelplanner.global.util.GeoUtils;
@@ -143,6 +145,8 @@ public class ItineraryPlanner {
             int limit = dayTrip.isPresent() ? trip.getTravelPace().dayTripAttractions() : trip.getTravelPace().attractionsPerDay();
             // 하루를 쓰는 테마파크 날은 야경을 넣지 않는다 (11-29: USJ 7시간 뒤 사키시마 전망대까지 들어갔다)
             ScoredAttraction night = parkDay ? null : nights.get(day.dayNumber());
+            // 온천 도시(유후인·벳푸·하코네) 날은 당일 온천 하나 (11-29)
+            if (!parkDay) day = OnsenDays.shape(day, limit - (night == null ? 0 : 1), planned.scored(), usedIds);
             DayRoute route = routeOptimizer.optimize(day, start, trip.getTravelPace(), options,
                     night, nightIds, limit, false);
             DayMeals meals = mealPlanner.plan(route, start, window, budget, filter, history);

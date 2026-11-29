@@ -76,4 +76,30 @@ class ChatOpeningTest {
         assertThat(ChatGreeting.of(osaka)).contains("3박 4일 오사카 여행 일정");
         assertThat(ChatGreeting.of(unknown)).contains("3박 4일 여행 일정").doesNotContain("도쿄");
     }
+
+    @Test
+    void 조건_화면에서_취향을_골랐으면_다시_묻지_않고_음식을_받았으면_가고_싶은_곳부터() {
+        var withFood = com.example.japantravelplanner.trip.entity.TripTaste.builder()
+                .companion(com.example.japantravelplanner.trip.entity.Companion.KIDS).foodLikes("라멘").build();
+        var noFood = com.example.japantravelplanner.trip.entity.TripTaste.builder()
+                .companion(com.example.japantravelplanner.trip.entity.Companion.KIDS).build();
+        Trip a = Trip.builder().startDate(LocalDate.of(2026, 10, 12)).endDate(LocalDate.of(2026, 10, 13)).taste(withFood).build();
+        Trip b = Trip.builder().startDate(LocalDate.of(2026, 10, 12)).endDate(LocalDate.of(2026, 10, 13)).taste(noFood).build();
+
+        assertThat(ChatGreeting.of(a)).contains("알려주신 관심사와 취향은 그대로 반영").endsWith(ChatGreeting.WISH_QUESTION);
+        assertThat(ChatGreeting.of(b)).endsWith(ChatGreeting.FIRST_QUESTION);
+    }
+
+    @Test
+    void AI_에는_고른_취향만_적어_준다() {
+        var taste = com.example.japantravelplanner.trip.entity.TripTaste.builder()
+                .companion(com.example.japantravelplanner.trip.entity.Companion.PARENTS)
+                .avoids(com.example.japantravelplanner.trip.entity.TripTaste.joinAvoids(
+                        java.util.Set.of(com.example.japantravelplanner.trip.entity.Avoid.STAIRS)))
+                .drinks(false).foodAvoids("날생선").build();
+
+        assertThat(ChatService.describeTaste(Trip.builder().taste(taste).build()))
+                .isEqualTo("동행: 부모님 / 피하고 싶은 것: 계단·오르막 / 술: 안 마심 / 피하는 음식: 날생선");
+        assertThat(ChatService.describeTaste(Trip.builder().build())).isEqualTo("고르지 않음");
+    }
 }

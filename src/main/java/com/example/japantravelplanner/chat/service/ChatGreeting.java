@@ -14,6 +14,8 @@ import java.util.stream.Collectors;
 final class ChatGreeting {
 
     static final String FIRST_QUESTION = "먼저, 여행 중에 꼭 드셔 보고 싶은 음식이나 피하고 싶은 음식이 있으세요?";
+    /** 조건 화면에서 음식 취향을 이미 받았을 때의 첫 질문 (11-29) */
+    static final String WISH_QUESTION = "혹시 꼭 가고 싶은 곳이나, 특정 날에 하고 싶은 일이 있으세요?";
 
     /** 정적 메서드만 쓴다 */
     private ChatGreeting() {
@@ -40,6 +42,12 @@ final class ChatGreeting {
             sb.append(place).append("여행 일정을 함께 준비해 드릴게요.\n\n");
         }
 
+        boolean tasteChosen = !trip.tasteOrNone().isEmpty();
+        if (tasteChosen) {
+            // 조건 화면에서 취향을 받았으면 다시 묻지 않고 세부 요청만 (11-29)
+            sb.append("조건 화면에서 알려주신 관심사와 취향은 그대로 반영할게요. 그 밖에 바라는 것만 몇 가지 여쭤볼게요.\n\n");
+            return sb.append(TasteText.hasFood(trip.tasteOrNone()) ? WISH_QUESTION : FIRST_QUESTION).toString();
+        }
         if (trip.getInterests() != null && !trip.getInterests().isEmpty()) {
             String interests = trip.getInterests().stream()
                     .map(StopReasons::interestLabel).collect(Collectors.joining(", "));

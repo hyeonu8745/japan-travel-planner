@@ -19,7 +19,11 @@ public enum AttractionKind {
     SHOPPING("shopping_mall,tourist_attraction"),
     THEME("amusement_park,tourist_attraction"),
     ATTRACTION("tourist_attraction"),
-    WORSHIP("place_of_worship,tourist_attraction");
+    WORSHIP("place_of_worship,tourist_attraction"),
+    // 11-29 데이터 작업: 놀이공원(THEME)에 섞여 있던 동물원·수족관을 나눈다 (수족관은 비 오는 날 실내), 당일 온천
+    ZOO("zoo,tourist_attraction"),
+    AQUARIUM("aquarium,tourist_attraction"),
+    ONSEN("spa,tourist_attraction");
 
     /**
      * 이름에 이 말이 있는 VIEW·ATTRACTION 은 건물 전망대 (Shibuya Sky, 東京シティビュー, 東京都庁展望室, 東京タワー).

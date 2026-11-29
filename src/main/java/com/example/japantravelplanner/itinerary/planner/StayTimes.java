@@ -33,6 +33,7 @@ public final class StayTimes {
 
     static {
         RULES.put(Set.of("observation_deck"), 60);
+        RULES.put(Set.of("spa"), 90);   // 당일 온천 (11-29)
         RULES.put(Set.of("amusement_park", "zoo", "aquarium"), 120);
         RULES.put(Set.of("museum", "art_museum", "art_gallery"), 90);
         RULES.put(Set.of("buddhist_temple", "shinto_shrine", "hindu_temple", "place_of_worship",
