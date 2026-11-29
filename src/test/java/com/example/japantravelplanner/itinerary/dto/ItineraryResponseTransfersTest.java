@@ -52,4 +52,36 @@ class ItineraryResponseTransfersTest {
         assertThat(steps.get(1).time()).isEqualTo(LocalTime.of(20, 12));   // 항목이 없으면 그날 끝 시각
         assertThat(steps.get(1).position()).isEqualTo("AFTER");
     }
+
+    @Test
+    void 당일치기_날은_숙소에서_출발역까지와_돌아와서_숙소까지_경로가_붙는다() {
+        // 11-29: 난바 숙소 → 오사카역, 오사카역 → 숙소 경로가 안내 문장으로만 나왔다
+        var gf = new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+        Trip osaka = Trip.builder().baseCity(com.example.japantravelplanner.trip.region.City.OSAKA)
+                .region(com.example.japantravelplanner.trip.region.Region.KANSAI)
+                .accommodationLocation(gf.createPoint(new org.locationtech.jts.geom.Coordinate(135.5021, 34.6625))).build();
+        ItineraryDay kyoto = ItineraryDay.create(2, LocalDate.of(2026, 12, 8), TripZone.GION, LocalTime.of(9, 30),
+                LocalTime.of(20, 12), null, List.of(), List.of());
+        List<double[]> asked = new java.util.ArrayList<>();
+        var plan = new com.example.japantravelplanner.itinerary.transit.TransitPlan("なんば", null, 200, "梅田", null, 300, List.of());
+        ItineraryResponseDto.TransitLookup lookup = (fLat, fLng, tLat, tLng) -> {
+            asked.add(new double[]{fLat, fLng, tLat, tLng});
+            return java.util.Optional.of(plan);
+        };
+
+        List<ItineraryResponseDto.TransferDto> steps = ItineraryResponseDto.transfersOf(osaka, kyoto, 4, lookup);
+
+        assertThat(steps).extracting(ItineraryResponseDto.TransferDto::route).containsExactly(plan, plan);
+        assertThat(asked.get(0)[0]).isEqualTo(34.6625);                       // 갈 때: 숙소에서 출발
+        assertThat(asked.get(1)[2]).isEqualTo(34.6625);                       // 올 때: 숙소에 도착
+        assertThat(asked.get(0)[2]).isEqualTo(asked.get(1)[0]);               // 같은 출발역
+        assertThat(steps.get(0).mapsUrl()).contains("origin=34.662500,135.502100").contains("travelmode=transit");
+    }
+
+    @Test
+    void 공항_이동_단계에는_경로를_붙이지_않는다() {
+        assertThat(ItineraryResponseDto.transfersOf(trip, day(1, LocalTime.of(12, 35)), 3,
+                (a, b, c, d) -> { throw new AssertionError("찾지 않아야 한다"); }))
+                .allSatisfy(t -> assertThat(t.route()).isNull());
+    }
 }

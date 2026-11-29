@@ -110,4 +110,78 @@ class TransitGuideTest {
         });
         assertThat(plan.segments().get(0).path()).hasSize(plan.segments().get(0).stops() + 1);
     }
+
+    // ── 고르는 순서 (11-23 사용자 결정: 환승 적은 것 → 걷기 짧은 것 → 시간) ──
+
+    private static TransitGuide.Candidate candidate(double cost, int walkTo, int walkFrom, boolean transfer) {
+        TransitGraph.Stop stop = new TransitGraph.Stop(0, 0);
+        return new TransitGuide.Candidate(cost, new int[]{0, walkTo}, new int[]{1, 1, walkFrom}, stop,
+                transfer ? stop : null, transfer ? stop : null);
+    }
+
+    @Test
+    void 갈아타기가_조금_빨라도_직통을_고른다() {
+        var direct = candidate(25, 300, 200, false);
+        var transfer = candidate(15, 100, 100, true);
+        assertThat(TransitGuide.choose(direct, transfer)).isSameAs(direct);
+    }
+
+    @Test
+    void 직통이_30분_넘게_오래_걸리면_갈아타기() {
+        var direct = candidate(50, 300, 200, false);   // 멀리 도는 버스
+        var transfer = candidate(15, 300, 200, true);
+        assertThat(TransitGuide.choose(direct, transfer)).isSameAs(transfer);
+    }
+
+    @Test
+    void 직통이_역까지_오래_걸어야_하면_덜_걷는_갈아타기() {
+        var direct = candidate(30, 900, 800, false);    // 걷기 합 1.7km
+        var transfer = candidate(35, 300, 300, true);
+        assertThat(TransitGuide.choose(direct, transfer)).isSameAs(transfer);
+        // 갈아타기도 그만큼 걸으면 직통
+        assertThat(TransitGuide.choose(direct, candidate(35, 900, 900, true))).isSameAs(direct);
+    }
+
+    @Test
+    void 같은_환승_수끼리는_걷기_짧은_것_다음에_시간() {
+        var nearStation = candidate(20, 100, 50, false);     // 150m
+        var farStation = candidate(12, 300, 150, false);     // 450m 지만 빠름
+        assertThat(TransitGuide.better(nearStation, farStation)).isTrue();
+        // 200m 단위가 같으면 빠른 쪽
+        var similar = candidate(12, 120, 60, false);         // 180m
+        assertThat(TransitGuide.better(similar, nearStation)).isTrue();
+    }
+
+    // ── 전철 우선·버스 우선 (11-29) ──
+
+    private final TransitGraph withBus = new TransitGraph(STOPS, List.of(
+            route("east", "subway", "東西線", "#009BBF", "a", "b", "c1", "d"),
+            route("south", "subway", "南北線", "#00AC9B", "c2", "e", "f"),
+            route("bus1", "bus", "市バス1系統", "#888888", "a", "e", "f")));
+    private final TransitGuide busGuide = new TransitGuide(withBus);
+
+    @Test
+    void 상관없음이면_환승_없는_버스_전철_우선이면_갈아타는_전철() {
+        var any = busGuide.plan(35.0, 139.0, 34.980, 139.0242,
+                com.example.japantravelplanner.trip.entity.TransitPreference.ANY).orElseThrow();
+        assertThat(any.segments()).extracting(TransitPlan.Segment::line).containsExactly("市バス1系統");
+
+        var rail = busGuide.plan(35.0, 139.0, 34.980, 139.0242,
+                com.example.japantravelplanner.trip.entity.TransitPreference.RAIL).orElseThrow();
+        assertThat(rail.segments()).extracting(TransitPlan.Segment::line).containsExactly("東西線", "南北線");
+    }
+
+    @Test
+    void 버스_우선이어도_버스가_없으면_전철() {
+        var plan = busGuide.plan(35.0002, 139.0001, 35.0001, 139.0359,
+                com.example.japantravelplanner.trip.entity.TransitPreference.BUS).orElseThrow();
+        assertThat(plan.segments()).extracting(TransitPlan.Segment::line).containsExactly("東西線");
+    }
+
+    @Test
+    void 응답용_찾기는_여행의_우선을_붙여_쓴다() {
+        var lookup = busGuide.lookup().with(com.example.japantravelplanner.trip.entity.TransitPreference.RAIL);
+        assertThat(lookup.plan(35.0, 139.0, 34.980, 139.0242).orElseThrow().segments()).hasSize(2);
+        assertThat(busGuide.lookup().plan(35.0, 139.0, 34.980, 139.0242).orElseThrow().segments()).hasSize(1);
+    }
 }

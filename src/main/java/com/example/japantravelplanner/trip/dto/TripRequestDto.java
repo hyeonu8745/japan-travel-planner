@@ -54,6 +54,9 @@ public class TripRequestDto {
     @NotNull(message = "이동수단을 선택해주세요.")
     private TransportMode transportMode;
 
+    /** 대중교통 경로 안내 우선 (선택, 11-29). 만들 때 비우면 ANY, 고칠 때 비우면 그대로 */
+    private com.example.japantravelplanner.trip.entity.TransitPreference transitPreference;
+
     @NotBlank(message = "숙소 이름을 입력해주세요.")
     @Size(max = 255, message = "숙소 이름은 255자 이하여야 합니다.")
     private String accommodationName;

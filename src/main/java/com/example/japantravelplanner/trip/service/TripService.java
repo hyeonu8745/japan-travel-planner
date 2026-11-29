@@ -53,6 +53,7 @@ public class TripService {
                 .allergies(request.getAllergies())
                 .mobilityConstraints(request.getMobilityConstraints())
                 .transportMode(request.getTransportMode())
+                .transitPreference(request.getTransitPreference())
                 .accommodationName(request.getAccommodationName())
                 .accommodationAddress(request.getAccommodationAddress())
                 .arrivalAirport(Airport.normalize(request.getArrivalAirport()))

@@ -25,7 +25,7 @@ import java.util.List;
         "travelPace", "interests", "transportMode", "accommodationName",
         "accommodationAddress", "allergies", "mobilityConstraints",
         "arrivalAirport", "arrivalFlightTime", "departureAirport", "departureFlightTime",
-        "region", "regionLabel", "baseCity", "baseCityLabel", "dayTripCities"
+        "region", "regionLabel", "baseCity", "baseCityLabel", "dayTripCities", "transitPreference"
 })
 public class TripResponseDto {
     private Long id;
@@ -38,6 +38,8 @@ public class TripResponseDto {
     private TravelPace travelPace;
     private List<Interest> interests;
     private TransportMode transportMode;
+    /** 대중교통 경로 안내 우선 (ANY·RAIL·BUS, 11-29) */
+    private com.example.japantravelplanner.trip.entity.TransitPreference transitPreference;
     private String accommodationName;
     private String accommodationAddress;
     private String allergies;
@@ -81,6 +83,7 @@ public class TripResponseDto {
                 // open-in-view 끔: 엔티티의 지연 로딩 목록을 그대로 넣으면 트랜잭션이 끝난 뒤 JSON 으로 바꿀 때 실패한다 → 복사
                 .interests(trip.getInterests() == null ? null : List.copyOf(trip.getInterests()))
                 .transportMode(trip.getTransportMode())
+                .transitPreference(trip.transitPreferenceOrAny())
                 .accommodationName(trip.getAccommodationName())
                 .accommodationAddress(trip.getAccommodationAddress())
                 .allergies(trip.getAllergies())

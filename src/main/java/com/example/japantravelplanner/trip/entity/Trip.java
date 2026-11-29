@@ -101,6 +101,11 @@ public class Trip {
     @Enumerated(EnumType.STRING)
     private TransportMode transportMode; // PUBLIC_TRANSIT, RENTAL_CAR
 
+    /** 대중교통 경로 안내 우선 (11-29). 비어 있으면 ANY */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    private TransitPreference transitPreference;
+
     private String accommodationName;
 
     @Column(length = 500)
@@ -213,5 +218,10 @@ public class Trip {
     @PreUpdate
     protected void onUpdate() {
         this.updatedAt = LocalDateTime.now();
+    }
+
+    /** 대중교통 경로 안내 우선 (없으면 ANY) */
+    public TransitPreference transitPreferenceOrAny() {
+        return transitPreference == null ? TransitPreference.ANY : transitPreference;
     }
 }

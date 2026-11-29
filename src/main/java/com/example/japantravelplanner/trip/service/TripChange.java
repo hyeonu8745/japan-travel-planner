@@ -54,6 +54,10 @@ public record TripChange(Impact impact, List<String> fields) {
         check(fields, "allergies", text(trip.getAllergies()), text(request.getAllergies()));
         check(fields, "mobilityConstraints", text(trip.getMobilityConstraints()), text(request.getMobilityConstraints()));
         check(fields, "transportMode", trip.getTransportMode(), request.getTransportMode());
+        // 경로 안내만 바뀌어 일정은 그대로 (응답을 만들 때 경로를 다시 찾는다)
+        if (request.getTransitPreference() != null) {
+            check(fields, "transitPreference", trip.transitPreferenceOrAny(), request.getTransitPreference());
+        }
         check(fields, "accommodationName", text(trip.getAccommodationName()), text(request.getAccommodationName()));
         check(fields, "accommodationAddress", text(trip.getAccommodationAddress()), text(request.getAccommodationAddress()));
         check(fields, "arrivalAirport", trip.getArrivalAirport(), Airport.normalize(request.getArrivalAirport()));
@@ -94,6 +98,7 @@ public record TripChange(Impact impact, List<String> fields) {
             case "allergies" -> "알레르기";
             case "mobilityConstraints" -> "이동 제약";
             case "transportMode" -> "이동수단";
+            case "transitPreference" -> "대중교통 우선";
             case "accommodationName" -> "숙소 이름";
             case "accommodationAddress" -> "숙소 주소";
             case "arrivalAirport" -> "도착 공항";

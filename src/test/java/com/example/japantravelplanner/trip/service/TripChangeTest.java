@@ -199,4 +199,26 @@ class TripChangeTest {
         assertThat(city.impact()).isEqualTo(TripChange.Impact.REGENERATE);
         assertThat(city.fields()).containsExactly("accommodationAddress", "baseCity");
     }
+
+    @Test
+    void 대중교통_우선만_바꾸면_일정은_그대로_두고_항목은_알린다() {
+        // 11-29: 경로 안내는 응답을 만들 때 다시 찾으므로 일정을 새로 만들거나 시각을 다시 계산할 필요가 없다
+        TripRequestDto request = sameAs(trip);
+        request.setTransitPreference(com.example.japantravelplanner.trip.entity.TransitPreference.RAIL);
+
+        TripChange change = TripChange.between(trip, request);
+
+        assertThat(change.impact()).isEqualTo(TripChange.Impact.NONE);
+        assertThat(change.fields()).containsExactly("transitPreference");
+        assertThat(change.labels()).isEqualTo("대중교통 우선");
+    }
+
+    @Test
+    void 대중교통_우선을_비워_보내면_바뀐_것이_아니다() {
+        trip.setTransitPreference(com.example.japantravelplanner.trip.entity.TransitPreference.BUS);
+        TripRequestDto request = sameAs(trip);
+        request.setTransitPreference(null);
+
+        assertThat(TripChange.between(trip, request).fields()).doesNotContain("transitPreference");
+    }
 }

@@ -90,8 +90,16 @@ public record ItineraryResponseDto(
      *
      * @param kind     FLIGHT_ARRIVAL, AIRPORT_TO_HOTEL, HOTEL_DROP / CHECKOUT, HOTEL_PICKUP, HOTEL_TO_AIRPORT, FLIGHT_DEPARTURE / DAY_TRIP_GO, DAY_TRIP_BACK (당일치기 날, 11-22)
      * @param position BEFORE = 그날 첫 장소 앞에, AFTER = 마지막 장소 뒤에 보여준다
+     * @param route    당일치기 날 숙소 ↔ 출발역 대중교통 경로 (11-29, DAY_TRIP_GO = 숙소 → 역, DAY_TRIP_BACK = 역 → 숙소).
+     *                 못 찾거나(걸어가는 거리 등) 다른 단계면 null
+     * @param mapsUrl  route 와 같은 구간의 Google 지도 길찾기 링크 (당일치기 단계만, 없으면 null)
      */
-    public record TransferDto(LocalTime time, String kind, String label, String position) {
+    public record TransferDto(LocalTime time, String kind, String label, String position,
+                              TransitPlan route, String mapsUrl) {
+        /** 경로 없이 (공항 이동 등) */
+        public TransferDto(LocalTime time, String kind, String label, String position) {
+            this(time, kind, label, position, null, null);
+        }
     }
 
     /**
@@ -146,6 +154,11 @@ public record ItineraryResponseDto(
     @FunctionalInterface
     public interface TransitLookup {
         java.util.Optional<TransitPlan> plan(double fromLat, double fromLng, double toLat, double toLng);
+
+        /** 여행의 전철 우선·버스 우선을 붙인 찾기 (11-29). 기본은 우선 없이 그대로 */
+        default TransitLookup with(com.example.japantravelplanner.trip.entity.TransitPreference preference) {
+            return this;
+        }
 
         TransitLookup NONE = (a, b, c, d) -> java.util.Optional.empty();
     }
@@ -266,9 +279,10 @@ public record ItineraryResponseDto(
         ReasonContext context = ReasonContext.orNone(reasons);
         Trip trip = itinerary.getTrip();
         int lastDay = itinerary.getDays().stream().mapToInt(ItineraryDay::getDayNumber).max().orElse(1);
-        TransitLookup lookup = transit == null ? TransitLookup.NONE : transit;
+        TransitLookup lookup = (transit == null ? TransitLookup.NONE : transit)
+                .with(trip == null ? null : trip.transitPreferenceOrAny());
         List<DayDto> days = itinerary.getDays().stream()
-                .map(day -> toDay(day, typeLabels, alternatives, context, transfersOf(trip, day, lastDay),
+                .map(day -> toDay(day, typeLabels, alternatives, context, transfersOf(trip, day, lastDay, lookup),
                         travels(trip, day, lookup))).toList();
         AccommodationDto accommodation = new AccommodationDto(trip.getAccommodationName(),
                 trip.getAccommodationAddress(), GeoUtils.lat(trip.getAccommodationLocation()), GeoUtils.lng(trip.getAccommodationLocation()));
@@ -286,6 +300,11 @@ public record ItineraryResponseDto(
 
     /** 첫날은 공항 → 숙소, 마지막 날은 체크아웃 … 숙소 → 공항 (하루짜리 여행이면 둘 다), 당일치기 날은 숙소 ↔ 그 도시 */
     static List<TransferDto> transfersOf(Trip trip, ItineraryDay day, int lastDay) {
+        return transfersOf(trip, day, lastDay, TransitLookup.NONE);
+    }
+
+    /** @param transit 당일치기 날 숙소 ↔ 출발역 경로 찾기 (11-29) */
+    static List<TransferDto> transfersOf(Trip trip, ItineraryDay day, int lastDay, TransitLookup transit) {
         if (trip == null) return List.of();
         List<AirportPlan.Step> steps = new java.util.ArrayList<>();
         if (day.getDayNumber() == 1) steps.addAll(AirportPlan.arrivalSteps(trip));
@@ -295,7 +314,22 @@ public record ItineraryResponseDto(
                 .max(java.util.Comparator.comparingInt(ItineraryStop::getStopOrder))
                 .map(ItineraryStop::getDepartureTime).orElse(day.getWindowEnd());
         steps.addAll(com.example.japantravelplanner.itinerary.planner.DayTrips.steps(trip, day.getZone(), day.getWindowStart(), lastDeparture));
-        return steps.stream().map(st -> new TransferDto(st.time(), st.kind(), st.label(), st.position())).toList();
+        var dayTrip = com.example.japantravelplanner.itinerary.planner.DayTrips.routeOf(trip, day.getZone());
+        org.locationtech.jts.geom.Point hotel = trip.getAccommodationLocation();
+        return steps.stream().map(st -> {
+            if (dayTrip.isEmpty() || hotel == null
+                    || !(st.kind().equals("DAY_TRIP_GO") || st.kind().equals("DAY_TRIP_BACK"))) {
+                return new TransferDto(st.time(), st.kind(), st.label(), st.position());
+            }
+            // 숙소 ↔ 숙소 도시 출발역 (예: 난바 숙소 → 오사카역). 그 도시 도착역 → 첫 장소는 첫 항목의 이동에 이미 나온다
+            var station = dayTrip.get().stationOf(trip.getBaseCity());
+            boolean go = st.kind().equals("DAY_TRIP_GO");
+            double fromLat = go ? hotel.getY() : station.lat(), fromLng = go ? hotel.getX() : station.lng();
+            double toLat = go ? station.lat() : hotel.getY(), toLng = go ? station.lng() : hotel.getX();
+            TransitPlan route = (transit == null ? TransitLookup.NONE : transit).plan(fromLat, fromLng, toLat, toLng).orElse(null);
+            return new TransferDto(st.time(), st.kind(), st.label(), st.position(), route,
+                    mapsUrl(fromLat, fromLng, toLat, toLng, LegMode.TRANSIT));
+        }).toList();
     }
 
     /**

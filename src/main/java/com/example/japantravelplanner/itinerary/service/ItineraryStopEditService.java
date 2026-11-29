@@ -121,7 +121,7 @@ public class ItineraryStopEditService {
     /** 대중교통 구간의 대강의 경로를 응답에 붙인다 (11-22, 생성자를 늘리지 않으려고 따로 넣는다) */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTransitGuide(com.example.japantravelplanner.itinerary.transit.TransitGuide transitGuide) {
-        versions.useTransit(transitGuide::plan);
+        versions.useTransit(transitGuide.lookup());
     }
 
     // ===================== 삭제 =====================
