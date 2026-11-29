@@ -19,13 +19,16 @@ public class UsageInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         String feature = handler instanceof HandlerMethod m
                 ? m.getBeanType().getSimpleName() + "." + m.getMethod().getName() : request.getRequestURI();
-        UsageContext.set(new UsageContext(userId(), tripId(request), feature));
+        Long userId = userId();
+        UsageContext.set(new UsageContext(userId, tripId(request), feature));
+        if (userId != null) org.slf4j.MDC.put("userId", "u" + userId);   // 로그 줄마다 사용자 (logback-spring.xml)
         return true;
     }
 
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UsageContext.clear();
+        org.slf4j.MDC.remove("userId");
     }
 
     static Long userId() {

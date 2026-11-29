@@ -86,7 +86,10 @@ public class GlobalExceptionHandler {
     /** Map.of는 null을 허용하지 않으므로, 메시지가 없으면 기본 문구로 대체 */
     private ResponseEntity<Map<String, String>> error(HttpStatus status, String message, String fallback) {
         String body = Objects.requireNonNullElse(message, Objects.requireNonNullElse(fallback, "오류가 발생했습니다."));
-        return ResponseEntity.status(status).body(Map.of("message", body));
+        // 요청 번호 (11-29): 화면에서 오류를 받으면 이 번호로 서버 로그를 찾는다
+        String traceId = com.example.japantravelplanner.global.config.TraceIdFilter.current();
+        return ResponseEntity.status(status).body(traceId == null ? Map.of("message", body)
+                : Map.of("message", body, "traceId", traceId));
     }
 
     // 외부 AI 서비스 장애 → 503

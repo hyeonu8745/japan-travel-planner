@@ -105,6 +105,7 @@ public class SecurityConfig {
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         // 갱신 토큰 쿠키를 주고받으려면 (프론트는 credentials: include / withCredentials)
         config.setAllowCredentials(true);
+        config.setExposedHeaders(List.of("X-Trace-Id"));   // 프론트가 요청 번호를 읽을 수 있게 (11-29)
         config.setMaxAge(3600L);   // 사전 확인 결과를 브라우저가 1시간 기억
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

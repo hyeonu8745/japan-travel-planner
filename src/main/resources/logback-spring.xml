@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  로그 설정 (11-29). 수업에서 받은 설정을 바탕으로 이 프로젝트에 맞춤.
+  - 콘솔: 시각·요청 번호(traceId)·사용자 id 를 줄마다. 한글이 깨지지 않게 UTF-8
+  - 파일: logs/app.log (날짜·100MB 마다 나눔, 14일·1GB 까지), logs/error.log (ERROR 만)
+  - 위치는 환경 변수 LOG_PATH (Docker 에서는 볼륨으로), 없으면 프로젝트의 logs/
+  - traceId 는 서버가 요청마다 만들어 응답 헤더 X-Trace-Id 와 오류 응답 traceId 로도 준다 (global/config/TraceIdFilter)
+-->
+<configuration scan="true" scanPeriod="30 seconds">
+    <conversionRule conversionWord="clr" converterClass="org.springframework.boot.logging.logback.ColorConverter" />
+    <conversionRule conversionWord="wEx" converterClass="org.springframework.boot.logging.logback.ExtendedWhitespaceThrowableProxyConverter" />
+
+    <property name="LOG_PATH" value="${LOG_PATH:-logs}" />
+    <property name="CONSOLE_LOG_PATTERN"
+              value="%clr(%d{HH:mm:ss.SSS}){faint} %clr(%5p) %clr([%X{traceId:-} %X{userId:-}]){magenta} %clr(%-40.40logger{39}){cyan} %clr(:){faint} %m%n%wEx" />
+    <property name="FILE_LOG_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%thread] [%X{traceId:-} %X{userId:-}] %-40.40logger{39} : %m%n%wEx" />
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${CONSOLE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_PATH}/app.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_PATH}/app.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>100MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>1GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${FILE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <appender name="ERROR_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_PATH}/error.log</file>
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>ERROR</level>
+        </filter>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_PATH}/error.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>500MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${FILE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 스프링 내부는 경고부터 (error 로 두면 포트·보안 경고도 안 보인다) -->
+    <logger name="org.springframework" level="WARN" />
+    <!-- 서버가 몇 번 포트로 켜졌는지는 보이게 -->
+    <logger name="org.springframework.boot.tomcat" level="INFO" />
+    <logger name="org.springframework.boot.web.embedded.tomcat" level="INFO" />
+    <!-- SQL 은 application.yaml 의 logging.level.org.hibernate.SQL 로 (배포에서는 끈다) -->
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE" />
+        <appender-ref ref="FILE" />
+        <appender-ref ref="ERROR_FILE" />
+    </root>
+</configuration>

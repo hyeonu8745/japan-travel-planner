@@ -31,39 +31,57 @@ public record UsageContext(Long userId, Long tripId, String feature) {
     /** 지금 문맥을 다른 스레드에서도 쓰게 */
     public static <T> Callable<T> callable(Callable<T> work) {
         UsageContext captured = current();
+        java.util.Map<String, String> mdc = org.slf4j.MDC.getCopyOfContextMap();
         return () -> {
             UsageContext before = CURRENT.get();
+            java.util.Map<String, String> mdcBefore = org.slf4j.MDC.getCopyOfContextMap();
             set(captured);
+            setMdc(mdc);
             try {
                 return work.call();
             } finally {
                 set(before);
+                setMdc(mdcBefore);
             }
         };
     }
 
+    /** 로그 문맥(traceId·userId)도 같이 넘긴다 */
+    private static void setMdc(java.util.Map<String, String> map) {
+        if (map == null) org.slf4j.MDC.clear();
+        else org.slf4j.MDC.setContextMap(map);
+    }
+
     public static <T> Supplier<T> supplier(Supplier<T> work) {
         UsageContext captured = current();
+        java.util.Map<String, String> mdc = org.slf4j.MDC.getCopyOfContextMap();
         return () -> {
             UsageContext before = CURRENT.get();
+            java.util.Map<String, String> mdcBefore = org.slf4j.MDC.getCopyOfContextMap();
             set(captured);
+            setMdc(mdc);
             try {
                 return work.get();
             } finally {
                 set(before);
+                setMdc(mdcBefore);
             }
         };
     }
 
     public static Runnable runnable(Runnable work) {
         UsageContext captured = current();
+        java.util.Map<String, String> mdc = org.slf4j.MDC.getCopyOfContextMap();
         return () -> {
             UsageContext before = CURRENT.get();
+            java.util.Map<String, String> mdcBefore = org.slf4j.MDC.getCopyOfContextMap();
             set(captured);
+            setMdc(mdc);
             try {
                 work.run();
             } finally {
                 set(before);
+                setMdc(mdcBefore);
             }
         };
     }
