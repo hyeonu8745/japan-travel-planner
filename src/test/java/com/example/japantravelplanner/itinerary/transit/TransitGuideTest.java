@@ -184,4 +184,72 @@ class TransitGuideTest {
         assertThat(lookup.plan(35.0, 139.0, 34.980, 139.0242).orElseThrow().segments()).hasSize(2);
         assertThat(busGuide.lookup().plan(35.0, 139.0, 34.980, 139.0242).orElseThrow().segments()).hasSize(1);
     }
+
+    // ── 구간 경로 고르기 (11-29) ──
+
+    @Test
+    void 고를_경로는_추천을_맨_앞에_두고_다른_탈것_길을_같이_준다() {
+        var options = busGuide.options(35.0, 139.0, 34.980, 139.0242,
+                com.example.japantravelplanner.trip.entity.TransitPreference.ANY);
+
+        assertThat(options).extracting(TransitGuide.RouteOption::kind).containsExactly(TransitGuide.RECOMMENDED, TransitGuide.RAIL_ONLY);
+        assertThat(options.get(0).route()).isEqualTo(busGuide.plan(35.0, 139.0, 34.980, 139.0242).orElseThrow());
+        assertThat(options.get(0).label()).isEqualTo("추천 · 직통");
+        assertThat(options.get(1).label()).isEqualTo("전철만 · 1번 환승");
+        assertThat(options.get(1).route().segments()).extracting(TransitPlan.Segment::line).containsExactly("東西線", "南北線");
+    }
+
+    @Test
+    void 전철_우선이면_전철_길이_추천이고_버스_길이_두번째() {
+        var options = busGuide.options(35.0, 139.0, 34.980, 139.0242,
+                com.example.japantravelplanner.trip.entity.TransitPreference.RAIL);
+        assertThat(options).extracting(TransitGuide.RouteOption::kind).containsExactly(TransitGuide.RECOMMENDED, TransitGuide.WITH_BUS);
+        assertThat(options.get(1).route().segments()).extracting(TransitPlan.Segment::line).containsExactly("市バス1系統");
+    }
+
+    @Test
+    void 길이_하나뿐이면_추천_하나만() {
+        var options = guide.options(35.0002, 139.0001, 35.0001, 139.0359,
+                com.example.japantravelplanner.trip.entity.TransitPreference.ANY);
+        assertThat(options).singleElement().satisfies(o -> assertThat(o.kind()).isEqualTo(TransitGuide.RECOMMENDED));
+    }
+
+    @Test
+    void 경로_키는_노선과_타고_내리는_역으로_정해진다() {
+        TransitPlan plan = guide.plan(35.0002, 139.0001, 35.0001, 139.0359).orElseThrow();
+        assertThat(plan.key()).isEqualTo("東西線:" + plan.fromStation() + ">" + plan.toStation());
+        assertThat(guide.plan(35.0002, 139.0001, 35.0001, 139.0359).orElseThrow().key()).isEqualTo(plan.key());
+    }
+
+    @Test
+    void 두_데이터에_겹친_같은_철도는_하나로_버스는_번호가_다르면_다른_길() {
+        // 11-29: 난바 → 우메다가 "Osaka Metro御堂筋線"·"1号線(御堂筋線)" 두 길로 나왔다
+        TransitGraph twin = new TransitGraph(List.of(
+                new TransitGraph.StopRow("n1", "なんば", null, null, 35.0000, 139.0000),
+                new TransitGraph.StopRow("n2", "難波", null, null, 35.0010, 139.0005),
+                new TransitGraph.StopRow("u1", "梅田", null, null, 35.0300, 139.0000),
+                new TransitGraph.StopRow("u2", "梅田", null, null, 35.0301, 139.0002)), List.of(
+                route("osm", "subway", "Osaka Metro御堂筋線", "#E5171F", "n1", "u1"),
+                route("mlit", "subway", "1号線(御堂筋線)", null, "n2", "u2")));
+        var options = new TransitGuide(twin).options(34.9995, 139.0, 35.0305, 139.0,
+                com.example.japantravelplanner.trip.entity.TransitPreference.ANY);
+        assertThat(options).hasSize(1);
+
+        TransitGraph buses = new TransitGraph(List.of(
+                new TransitGraph.StopRow("k", "京都駅前", null, null, 35.0000, 139.0000),
+                new TransitGraph.StopRow("g1", "金閣寺道", null, null, 35.0300, 139.0000),
+                new TransitGraph.StopRow("g2", "わら天神前", null, null, 35.0290, 139.0020)), List.of(
+                route("b205", "bus", "Bus 205", null, "k", "g1"),
+                route("b48", "bus", "Bus 48S", null, "k", "g2")));
+        var busOptions = new TransitGuide(buses).options(34.9995, 139.0, 35.0300, 139.0010,
+                com.example.japantravelplanner.trip.entity.TransitPreference.ANY);
+        assertThat(busOptions).hasSizeGreaterThanOrEqualTo(1);
+        assertThat(TransitGuide.sameRoute(buses, candidateOn(buses, 0), candidateOn(buses, 1))).isFalse();
+    }
+
+    private static TransitGuide.Candidate candidateOn(TransitGraph g, int line) {
+        int[] st = g.line(line).stations();
+        return new TransitGuide.Candidate(10, new int[]{st[0], 100}, new int[]{1, st[1], 100},
+                new TransitGraph.Stop(line, 0), null, null, 1, 1);
+    }
 }

@@ -13,6 +13,7 @@ import com.example.japantravelplanner.itinerary.dto.ReplaceAttractionRequestDto;
 import com.example.japantravelplanner.itinerary.dto.ReorderStopsRequestDto;
 import com.example.japantravelplanner.itinerary.dto.ReplaceStopRequestDto;
 import com.example.japantravelplanner.itinerary.dto.StopCandidatesResponseDto;
+import com.example.japantravelplanner.itinerary.dto.TransitChoiceRequestDto;
 import com.example.japantravelplanner.itinerary.naming.KoreanNameService;
 import com.example.japantravelplanner.itinerary.service.ItineraryAttractionEditService;
 import com.example.japantravelplanner.itinerary.service.ItineraryEditService;
@@ -123,6 +124,18 @@ public class ItineraryController {
         return koreanNames.fill(attractionEditService.replace(userId, tripId, stopId, request.attractionId()));
     }
 
+    /**
+     * 앞 장소 → 이 항목 구간의 대중교통 경로 고르기 (travel.routeOptions[].key, 비우면 추천으로).
+     * 시각이 바뀌지 않아 새 버전 없이 지금 버전에 저장하고 전체 일정을 돌려준다 (11-29)
+     */
+    @PutMapping("/stops/{stopId}/transit-route")
+    public ItineraryResponseDto chooseTransit(@AuthenticationPrincipal Long userId,
+                                              @PathVariable Long tripId,
+                                              @PathVariable Long stopId,
+                                              @Valid @RequestBody TransitChoiceRequestDto request) {
+        return koreanNames.fill(stopEditService.chooseTransit(userId, tripId, stopId, request.key()));
+    }
+
     /** 항목 하나(관광지·점심·저녁) 삭제. 새 버전(EDITED)으로 저장하고 전체 일정을 돌려준다 */
     @DeleteMapping("/stops/{stopId}")
     public ItineraryResponseDto deleteStop(@AuthenticationPrincipal Long userId,
@@ -180,4 +193,4 @@ public class ItineraryController {
                                         @PathVariable int versionNo) {
         return koreanNames.fill(editService.restore(userId, tripId, versionNo));
     }
-}
+}

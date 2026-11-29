@@ -120,8 +120,42 @@ public class ItineraryStopEditService {
 
     /** 대중교통 구간의 대강의 경로를 응답에 붙인다 (11-22, 생성자를 늘리지 않으려고 따로 넣는다) */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setTransitGuide(com.example.japantravelplanner.itinerary.transit.TransitGuide transitGuide) {
+    public void setTransitGuide(com.example.japantravelplanner.itinerary.transit.TransitGuide transitGuide) {
         versions.useTransit(transitGuide.lookup());
+    }
+
+    // ===================== 대중교통 경로 고르기 =====================
+
+    /**
+     * 앞 장소 → 이 항목 구간의 대중교통 경로를 고른다 (11-29, 7·8단계 A).
+     * 시각·이동 시간은 그대로라 새 버전을 만들지 않고 지금 버전에 바로 저장한다 (사용자 결정).
+     * key 는 지금 응답의 routeOptions 중 하나여야 하고, 비우면 추천으로 되돌린다
+     */
+    public ItineraryResponseDto chooseTransit(Long userId, Long tripId, Long stopId, String key) {
+        return versions.locked(tripId, () -> {
+            TripAccess.owned(tripRepository, userId, tripId);
+            ItineraryVersions.LatestStop found = versions.latestStop(tripId, stopId);
+            ItineraryStop stop = found.stop();
+            if (stop.getTravelMode() != com.example.japantravelplanner.itinerary.travel.LegMode.TRANSIT) {
+                throw new BadRequestException("이 구간은 대중교통으로 가지 않아서 경로를 고를 수 없어요.");
+            }
+            String choice = key == null || key.isBlank() ? null : key.trim();
+            stop.chooseTransit(choice);
+            ItineraryResponseDto response = versions.toResponse(found.latest());
+            if (choice != null && !hasOption(response, stopId, choice)) {
+                // 트랜잭션이 되돌려 저장하지 않는다
+                throw new BadRequestException("고를 수 있는 경로가 아니에요. 일정을 새로 불러온 뒤 다시 골라 주세요.");
+            }
+            log.info("[Itinerary] 경로 고르기 tripId={} stopId={} {}", tripId, stopId, choice == null ? "추천으로" : choice);
+            return response;
+        });
+    }
+
+    /** 응답의 그 항목 이동에 이 경로 후보가 있는지 */
+    static boolean hasOption(ItineraryResponseDto response, Long stopId, String key) {
+        return response.days().stream().flatMap(d -> d.stops().stream())
+                .filter(s -> stopId.equals(s.id()) && s.travel() != null)
+                .anyMatch(s -> s.travel().routeOptions().stream().anyMatch(o -> o.key().equals(key)));
     }
 
     // ===================== 삭제 =====================

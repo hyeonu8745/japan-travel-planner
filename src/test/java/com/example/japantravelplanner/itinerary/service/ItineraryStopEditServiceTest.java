@@ -42,6 +42,10 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import com.example.japantravelplanner.itinerary.dto.ItineraryResponseDto;
+import com.example.japantravelplanner.itinerary.planner.ScheduledStop;
+import com.example.japantravelplanner.itinerary.travel.LegMode;
+import com.example.japantravelplanner.itinerary.travel.TravelLeg;
 
 import static com.example.japantravelplanner.itinerary.service.ItineraryTestData.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -415,5 +419,81 @@ class ItineraryStopEditServiceTest {
     void 관광지를_넣을_때도_옛_버전을_보고_있으면_409() {
         assertThatThrownBy(() -> service.addAttraction(USER_ID, TRIP_ID, 1, 31L, 1, 0))
                 .isInstanceOf(ConflictException.class);
+    }
+
+    // ── 대중교통 경로 고르기 (11-29) ──
+
+    private static com.example.japantravelplanner.itinerary.transit.TransitPlan plan(String line) {
+        return new com.example.japantravelplanner.itinerary.transit.TransitPlan("A역", null, 100, "B역", null, 100,
+                List.of(new com.example.japantravelplanner.itinerary.transit.TransitPlan.Segment(
+                        line, "subway", null, null, null, "A역", null, "B역", null, 3)));
+    }
+
+    /** 첫 항목이 대중교통으로 가는 일정 + 어느 구간이든 경로 두 개를 주는 찾기 */
+    private void useTransitDay() throws Exception {
+        trip.setAccommodationLocation(GF.createPoint(new Coordinate(139.7020, 35.6951)));   // 첫 구간이 숙소에서 출발
+        ScheduledStop byTrain = new ScheduledStop(StopType.ATTRACTION, new ScoredAttraction(parkNow, TripZone.SHINJUKU, 4.5),
+                null, java.time.LocalTime.of(10, 0), java.time.LocalTime.of(11, 15), 75, 0,
+                new TravelLeg(20, 4000, LegMode.TRANSIT, false));
+        Itinerary it = ItineraryMapper.toEntity(trip, 1, 9.0, List.of(day(1, List.of(byTrain,
+                        mealStopWithAlternatives(StopType.LUNCH, lunch, List.of(), "11:40", "12:40")), List.of(), List.of())),
+                List.of(window("09:30", "22:00")), Map.of(), Map.of(11L, parkNow)::get, Map.of(21L, lunch)::get);
+        setId(it, 100L);
+        setId(it.getDays().get(0).getStops().get(0), 1L);
+        setId(it.getDays().get(0).getStops().get(1), 2L);
+        use(it);
+        var options = List.of(
+                new com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption("RECOMMENDED", "추천 · 직통", plan("丸ノ内線")),
+                new com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption("LESS_WALK", "덜 걷는 길 · 직통", plan("都営新宿線")));
+        ItineraryResponseDto.TransitLookup lookup = new ItineraryResponseDto.TransitLookup() {
+            public Optional<com.example.japantravelplanner.itinerary.transit.TransitPlan> plan(double a, double b, double c, double d) {
+                return Optional.of(options.get(0).route());
+            }
+
+            public List<com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption> options(double a, double b, double c, double d) {
+                return options;
+            }
+        };
+        var guide = mock(com.example.japantravelplanner.itinerary.transit.TransitGuide.class);
+        when(guide.lookup()).thenReturn(lookup);
+        service.setTransitGuide(guide);
+    }
+
+    @Test
+    void 경로를_고르면_새_버전_없이_지금_버전에_저장하고_그_경로를_보여준다() throws Exception {
+        useTransitDay();
+        String key = plan("都営新宿線").key();
+
+        ItineraryResponseDto response = service.chooseTransit(USER_ID, TRIP_ID, 1L, key);
+
+        ItineraryResponseDto.TravelDto travel = response.days().get(0).stops().get(0).travel();
+        assertThat(travel.routeKey()).isEqualTo(key);
+        assertThat(travel.route().segments().get(0).line()).isEqualTo("都営新宿線");
+        assertThat(travel.routeOptions()).extracting(ItineraryResponseDto.RouteOptionDto::kind)
+                .containsExactly("RECOMMENDED", "LESS_WALK");
+        assertThat(latest.getDays().get(0).getStops().get(0).getTransitChoice()).isEqualTo(key);
+        assertThat(response.version()).isEqualTo(1);
+        verify(itineraryRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 비워서_보내면_추천으로_되돌린다() throws Exception {
+        useTransitDay();
+        service.chooseTransit(USER_ID, TRIP_ID, 1L, plan("都営新宿線").key());
+
+        ItineraryResponseDto response = service.chooseTransit(USER_ID, TRIP_ID, 1L, " ");
+
+        assertThat(latest.getDays().get(0).getStops().get(0).getTransitChoice()).isNull();
+        assertThat(response.days().get(0).stops().get(0).travel().route().segments().get(0).line()).isEqualTo("丸ノ内線");
+    }
+
+    @Test
+    void 후보에_없는_경로나_걸어가는_구간은_고를_수_없다() throws Exception {
+        useTransitDay();
+        assertThatThrownBy(() -> service.chooseTransit(USER_ID, TRIP_ID, 1L, "없는 노선:A>B"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("고를 수 있는 경로가 아니에요");
+        // 점심은 걸어간다
+        assertThatThrownBy(() -> service.chooseTransit(USER_ID, TRIP_ID, 2L, plan("丸ノ内線").key()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("대중교통으로 가지 않아서");
     }
 }

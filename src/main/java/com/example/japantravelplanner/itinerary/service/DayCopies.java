@@ -65,7 +65,8 @@ public final class DayCopies {
                 .stayMinutes(s.getStayMinutes())
                 .budgetRelaxed(s.isBudgetRelaxed())
                 .genreRepeated(s.isGenreRepeated())
-                .alternativeRestaurantIds(s.getAlternativeRestaurantIds());
+                .alternativeRestaurantIds(s.getAlternativeRestaurantIds())
+                .transitChoice(s.getTransitChoice());
     }
 
     /** 다시 계산한 시각·이동을 채운다 */

@@ -143,11 +143,25 @@ public record ItineraryResponseDto(
      * @param mapsUrl Google 지도 길찾기 링크 (앞 장소 좌표가 있을 때). 정확한 경로·시간은 여기서 확인
      */
     public record TravelDto(LegMode mode, int minutes, int distanceMeters, boolean estimated,
-                            TransitPlan route, String mapsUrl) {
+                            TransitPlan route, String mapsUrl, List<RouteOptionDto> routeOptions, String routeKey) {
         /** 경로 안내 없이 (교체 후보 미리보기 등) */
         public TravelDto(LegMode mode, int minutes, int distanceMeters, boolean estimated) {
-            this(mode, minutes, distanceMeters, estimated, null, null);
+            this(mode, minutes, distanceMeters, estimated, null, null, List.of(), null);
         }
+
+        /** 고를 경로 없이 */
+        public TravelDto(LegMode mode, int minutes, int distanceMeters, boolean estimated, TransitPlan route, String mapsUrl) {
+            this(mode, minutes, distanceMeters, estimated, route, mapsUrl, List.of(), route == null ? null : route.key());
+        }
+    }
+
+    /**
+     * 고를 수 있는 대중교통 경로 (11-29, 7·8단계 A). travel.route 는 이 중 고른 것(고르지 않았으면 맨 앞 추천).
+     * @param key   고를 때 보내는 값 (PUT /stops/{stopId}/transit-route)
+     * @param kind  RECOMMENDED 추천 · LESS_WALK 덜 걷는 길 · RAIL_ONLY 전철만 · WITH_BUS 버스 포함 · FASTER 더 빠른 길
+     * @param label 화면 이름표 (예: "추천 · 직통", "덜 걷는 길 · 1번 환승")
+     */
+    public record RouteOptionDto(String key, String kind, String label, TransitPlan route) {
     }
 
     /** 구간 대중교통 경로 찾기 (TransitGuide.plan). 응답을 만들 때만 쓰고 저장하지 않는다 */
@@ -158,6 +172,15 @@ public record ItineraryResponseDto(
         /** 여행의 전철 우선·버스 우선을 붙인 찾기 (11-29). 기본은 우선 없이 그대로 */
         default TransitLookup with(com.example.japantravelplanner.trip.entity.TransitPreference preference) {
             return this;
+        }
+
+        /** 고를 수 있는 경로들 (11-29). 기본은 plan 하나를 추천으로 */
+        default List<com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption> options(
+                double fromLat, double fromLng, double toLat, double toLng) {
+            return plan(fromLat, fromLng, toLat, toLng)
+                    .map(p -> List.of(new com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption(
+                            com.example.japantravelplanner.itinerary.transit.TransitGuide.RECOMMENDED, "추천", p)))
+                    .orElse(List.of());
         }
 
         TransitLookup NONE = (a, b, c, d) -> java.util.Optional.empty();
@@ -350,6 +373,7 @@ public record ItineraryResponseDto(
                     : stop.getRestaurant() != null ? stop.getRestaurant().getLocation() : null;
             TransitPlan route = null;
             String url = null;
+            List<RouteOptionDto> options = List.of();
             // 넓은 곳(USJ 등)은 입구 좌표로 길을 찾는다
             double[] point = at == null ? null : com.example.japantravelplanner.itinerary.transit.Entrances
                     .of(stop.getAttraction() != null ? stop.getAttraction().getName() : null)
@@ -357,11 +381,17 @@ public record ItineraryResponseDto(
             if (previous != null && point != null) {
                 url = mapsUrl(previous.lat(), previous.lng(), point[0], point[1], stop.getTravelMode());
                 if (stop.getTravelMode() == LegMode.TRANSIT) {
-                    route = transit.plan(previous.lat(), previous.lng(), point[0], point[1]).orElse(null);
+                    // 고를 수 있는 경로 (맨 앞이 추천). 사용자가 고른 것이 있고 아직 후보에 있으면 그것 (11-29)
+                    options = transit.options(previous.lat(), previous.lng(), point[0], point[1]).stream()
+                            .map(o -> new RouteOptionDto(o.route().key(), o.kind(), o.label(), o.route())).toList();
+                    List<RouteOptionDto> found = options;
+                    route = found.stream().filter(o -> o.key().equals(stop.getTransitChoice())).findFirst()
+                            .or(() -> found.stream().findFirst()).map(RouteOptionDto::route).orElse(null);
                 }
             }
             result.put(stop, new TravelDto(stop.getTravelMode(), stop.getTravelMinutes(),
-                    stop.getTravelDistanceMeters(), stop.isTravelEstimated(), route, url));
+                    stop.getTravelDistanceMeters(), stop.isTravelEstimated(), route, url, options,
+                    route == null ? null : route.key()));
             if (point != null) previous = new com.example.japantravelplanner.itinerary.travel.TravelPoint(null, point[0], point[1]);
         }
         return result;

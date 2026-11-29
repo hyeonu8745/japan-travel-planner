@@ -17,6 +17,19 @@ public record TransitPlan(String fromStation, String fromStationKo, int walkToMe
                           List<Segment> segments) {
 
     /**
+     * 경로를 알아보는 키 (11-29, 사용자가 고른 경로 저장용): 노선·타는 역·내리는 역을 이은 것.
+     * 노선 데이터가 같으면 다시 찾아도 같은 키가 나온다
+     */
+    public String key() {
+        StringBuilder sb = new StringBuilder();
+        for (Segment s : segments) {
+            if (!sb.isEmpty()) sb.append('|');
+            sb.append(s.line()).append(':').append(s.from()).append('>').append(s.to());
+        }
+        return sb.toString();
+    }
+
+    /**
      * 노선 하나 타기
      * @param line   노선 이름 (예: 東京メトロ銀座線), mode subway·train·tram·monorail·light_rail·funicular·bus
      * @param colour 노선 색 (#RRGGBB, 없으면 null), stops 지나는 정거장 수

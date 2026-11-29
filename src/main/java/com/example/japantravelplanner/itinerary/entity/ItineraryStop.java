@@ -95,12 +95,20 @@ public class ItineraryStop {
     @BatchSize(size = 50)
     private List<Long> alternativeRestaurantIds = new ArrayList<>();
 
+    /**
+     * 사용자가 고른 대중교통 경로 (앞 장소 → 이 장소, TransitPlan.key, 11-29). 없으면 추천 경로를 보여 준다.
+     * 보여 주기만 하고 시각 계산에는 쓰지 않으며, 고른 경로가 다시 찾은 후보에 없으면(앞 장소가 바뀜 등) 추천으로
+     */
+    @Column(name = "transit_choice", length = 500)
+    private String transitChoice;
+
     /** 빌더로만 만든다 (모든 칸) */
     @Builder
     private ItineraryStop(int stopOrder, StopType type, Attraction attraction, Restaurant restaurant,
                           LocalTime arrivalTime, LocalTime departureTime, int stayMinutes, int waitMinutes,
                           LegMode travelMode, int travelMinutes, int travelDistanceMeters, boolean travelEstimated,
-                          boolean budgetRelaxed, boolean genreRepeated, List<Long> alternativeRestaurantIds) {
+                          boolean budgetRelaxed, boolean genreRepeated, List<Long> alternativeRestaurantIds,
+                          String transitChoice) {
         this.stopOrder = stopOrder;
         this.type = type;
         this.attraction = attraction;
@@ -117,6 +125,15 @@ public class ItineraryStop {
         this.genreRepeated = genreRepeated;
         this.alternativeRestaurantIds = alternativeRestaurantIds == null
                 ? new ArrayList<>() : new ArrayList<>(alternativeRestaurantIds);
+        this.transitChoice = transitChoice;
+    }
+
+    /**
+     * 대중교통 경로 고르기 (11-29 사용자 결정: 시각이 바뀌지 않아 새 버전을 만들지 않고 지금 버전에 바로 저장).
+     * @param key TransitPlan.key, null 이면 추천으로 되돌림
+     */
+    public void chooseTransit(String key) {
+        this.transitChoice = key;
     }
 
     // 같은 패키지의 ItineraryDay.addStop에서만 호출

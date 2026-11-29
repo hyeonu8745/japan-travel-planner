@@ -90,16 +90,117 @@ public class TransitGuide {
         if (GeoUtils.distanceMeters(fromLat, fromLng, toLat, toLng) < MIN_LEG_METERS) return Optional.empty();
         TransitGraph g = graph();
         if (g.stationCount() == 0) return Optional.empty();
-        Optional<Candidate> near = search(g, fromLat, fromLng, toLat, toLng, WALK_RADIUS, pref);
-        if (near.isPresent()) return near.map(c -> c.toPlan(g));
-        double walkAll = GeoUtils.distanceMeters(fromLat, fromLng, toLat, toLng) / WALK_PER_MIN;
-        return search(g, fromLat, fromLng, toLat, toLng, WIDE_WALK_RADIUS, pref)
-                .filter(c -> c.cost < walkAll)
-                .map(c -> c.toPlan(g));
+        return found(g, fromLat, fromLng, toLat, toLng, pref).map(f -> f.chosen().toPlan(g));
     }
 
-    private Optional<Candidate> search(TransitGraph g, double fromLat, double fromLng, double toLat, double toLng, double radius,
-                                       TransitPreference pref) {
+    /** 고를 수 있는 경로 하나 (11-29) */
+    public record RouteOption(String kind, String label, TransitPlan route) {
+    }
+
+    /** 경로 고르기 종류 */
+    public static final String RECOMMENDED = "RECOMMENDED";
+    public static final String LESS_WALK = "LESS_WALK";
+    public static final String RAIL_ONLY = "RAIL_ONLY";
+    public static final String WITH_BUS = "WITH_BUS";
+    public static final String FASTER = "FASTER";
+    static final int MAX_OPTIONS = 3;
+    /** 덜 걷는 길이라고 보여 줄 만한 차이 (m) */
+    static final int LESS_WALK_METERS = 150;
+
+    /**
+     * 구간마다 고를 수 있는 경로 최대 3개 (11-26 사용자 결정, 7·8단계 A): 추천(plan 과 같은 것)을 맨 앞에,
+     * 그다음 덜 걷는 길, 다른 탈것(추천이 버스를 타면 전철만, 아니면 버스 포함), 남으면 더 빠른 길.
+     * 같은 노선 조합은 하나만, 추천보다 30분 넘게 오래 걸리는 길은 보여 주지 않는다. 이동 시간 계산에는 쓰지 않는다
+     */
+    public List<RouteOption> options(double fromLat, double fromLng, double toLat, double toLng, TransitPreference preference) {
+        TransitPreference pref = preference == null ? TransitPreference.ANY : preference;
+        if (GeoUtils.distanceMeters(fromLat, fromLng, toLat, toLng) < MIN_LEG_METERS) return List.of();
+        TransitGraph g = graph();
+        if (g.stationCount() == 0) return List.of();
+        Optional<Found> found = found(g, fromLat, fromLng, toLat, toLng, pref);
+        if (found.isEmpty()) return List.of();
+        Candidate rec = found.get().chosen();
+        List<Candidate> pool = found.get().byLines().values().stream()
+                .filter(c -> c.cost <= rec.cost + SLOW_DIRECT_MINUTES)
+                .filter(c -> c.cost < found.get().walkAllMinutes())
+                .toList();
+
+        List<Candidate> picked = new ArrayList<>(List.of(rec));
+        List<String> kinds = new ArrayList<>(List.of(RECOMMENDED));
+        java.util.function.BiConsumer<String, Optional<Candidate>> add = (kind, c) -> c.ifPresent(x -> {
+            if (picked.size() < MAX_OPTIONS && picked.stream().noneMatch(p -> sameRoute(g, p, x))) {
+                picked.add(x);
+                kinds.add(kind);
+            }
+        });
+        add.accept(LESS_WALK, pool.stream()
+                .filter(c -> c.walkMeters() <= rec.walkMeters() - LESS_WALK_METERS)
+                .min(java.util.Comparator.comparingInt(Candidate::walkMeters).thenComparingDouble(Candidate::cost)));
+        boolean recBus = rec.buses() > 0;
+        add.accept(recBus ? RAIL_ONLY : WITH_BUS, pool.stream()
+                .filter(c -> recBus ? c.buses() == 0 : c.buses() > 0)
+                .reduce((x, y) -> better(y, x) ? y : x));
+        add.accept(FASTER, pool.stream()
+                .filter(c -> c.cost < rec.cost - 3)
+                .min(java.util.Comparator.comparingDouble(Candidate::cost)));
+        List<RouteOption> result = new ArrayList<>();
+        for (int i = 0; i < picked.size(); i++) {
+            result.add(new RouteOption(kinds.get(i), labelOf(kinds.get(i), picked.get(i)), picked.get(i).toPlan(g)));
+        }
+        return result;
+    }
+
+    /** 두 데이터(OSM·국토수치정보)에 같은 노선이 따로 있어 역만 조금 다른 같은 길은 하나로 본다 */
+    static final double SAME_STATION_METERS = 400;
+
+    /**
+     * 같은 길인지: 노선 조합이 같거나, 철도끼리 구간 수가 같고 타는 역·갈아타는 역·내리는 역이 서로 400m 안
+     * (11-29: 난바 → 우메다가 "Osaka Metro御堂筋線"과 "1号線(御堂筋線)" 두 길로 나왔다)
+     */
+    static boolean sameRoute(TransitGraph g, Candidate x, Candidate y) {
+        if (x.lines().equals(y.lines())) return true;
+        // 버스는 번호가 다르면 다른 길이다 (205번·48번). 두 데이터에 겹쳐 들어간 건 철도뿐 (국토수치정보 보충)
+        if (x.buses() > 0 || y.buses() > 0) return false;
+        if ((x.transferA() == null) != (y.transferA() == null)) return false;
+        if (!near(g, x.start()[0], y.start()[0]) || !near(g, x.end()[1], y.end()[1])) return false;
+        if (x.transferA() == null) return true;
+        int tx = g.line(x.transferA().line()).stations()[x.transferA().position()];
+        int ty = g.line(y.transferA().line()).stations()[y.transferA().position()];
+        return near(g, tx, ty);
+    }
+
+    private static boolean near(TransitGraph g, int a, int b) {
+        TransitGraph.Station sa = g.station(a), sb = g.station(b);
+        return GeoUtils.distanceMeters(sa.lat(), sa.lng(), sb.lat(), sb.lng()) <= SAME_STATION_METERS;
+    }
+
+    /** 화면 이름표: 추천 · 덜 걷는 길 · 전철만 · 버스 포함 · 더 빠른 길 (+ 환승 수) */
+    static String labelOf(String kind, Candidate c) {
+        String base = switch (kind) {
+            case RECOMMENDED -> "추천";
+            case LESS_WALK -> "덜 걷는 길";
+            case RAIL_ONLY -> "전철만";
+            case WITH_BUS -> "버스 포함";
+            default -> "더 빠른 길";
+        };
+        return base + (c.transferA() == null ? " · 직통" : " · 1번 환승");
+    }
+
+    /** 찾은 결과: 고른 것, 노선 조합별 가장 나은 것, 다 걸었을 때 분 */
+    private record Found(Candidate chosen, Map<String, Candidate> byLines, double walkAllMinutes) {
+    }
+
+    /** 가까운 역(800m)에서 찾고, 없으면 넓게(1.5km) — 넓게 찾은 길은 다 걷는 것보다 빠를 때만 */
+    private Optional<Found> found(TransitGraph g, double fromLat, double fromLng, double toLat, double toLng, TransitPreference pref) {
+        double walkAll = GeoUtils.distanceMeters(fromLat, fromLng, toLat, toLng) / WALK_PER_MIN;
+        Optional<Found> near = search(g, fromLat, fromLng, toLat, toLng, WALK_RADIUS, pref, Double.MAX_VALUE);
+        if (near.isPresent()) return near;
+        return search(g, fromLat, fromLng, toLat, toLng, WIDE_WALK_RADIUS, pref, walkAll)
+                .filter(f -> f.chosen().cost < walkAll);
+    }
+
+    private Optional<Found> search(TransitGraph g, double fromLat, double fromLng, double toLat, double toLng, double radius,
+                                   TransitPreference pref, double walkAllMinutes) {
         List<int[]> starts = usableNear(g, fromLat, fromLng, radius);
         List<int[]> ends = usableNear(g, toLat, toLng, radius);
         if (starts.isEmpty() || ends.isEmpty()) return Optional.empty();
@@ -114,6 +215,7 @@ public class TransitGuide {
 
         Candidate direct = null;     // 직통 중 가장 나은 것
         Candidate transfer = null;   // 한 번 갈아타기 중 가장 나은 것
+        Map<String, Candidate> byLines = new HashMap<>();   // 노선 조합별 가장 나은 것 (경로 고르기용)
         for (int[] st : starts) {
             for (TransitGraph.Stop a : g.stopsAt(st[0])) {
                 TransitGraph.Line lineA = g.line(a.line());
@@ -124,6 +226,7 @@ public class TransitGuide {
                     double cost = walk(st[1]) + walk(e[2]) + ride(g, lineA, a.position(), e[0]);
                     Candidate c = new Candidate(cost, st, e, a, null, null, bus(lineA), 1);
                     if (better(c, direct, pref)) direct = c;
+                    byLines.merge(c.lines(), c, (old, nw) -> better(nw, old) ? nw : old);
                 }
                 // 한 번 갈아타기: 노선 A 의 역마다 그 역에 서는 다른 노선 B 가 내릴 역에 가는지
                 int[] seq = lineA.stations();
@@ -142,12 +245,14 @@ public class TransitGuide {
                             Candidate c = new Candidate(cost, st, e, a, new TransitGraph.Stop(a.line(), pos),
                                     new TransitGraph.Stop(b.line(), b.position()), bus(lineA) + bus(lineB), 2);
                             if (better(c, transfer, pref)) transfer = c;
+                            byLines.merge(c.lines(), c, (old, nw) -> better(nw, old) ? nw : old);
                         }
                     }
                 }
             }
         }
-        return Optional.ofNullable(choose(direct, transfer, pref));
+        Candidate chosen = choose(direct, transfer, pref);
+        return chosen == null ? Optional.empty() : Optional.of(new Found(chosen, byLines, walkAllMinutes));
     }
 
     /**
@@ -199,6 +304,11 @@ public class TransitGuide {
         Candidate(double cost, int[] start, int[] end, TransitGraph.Stop board,
                   TransitGraph.Stop transferA, TransitGraph.Stop transferB) {
             this(cost, start, end, board, transferA, transferB, 0, transferA == null ? 1 : 2);
+        }
+
+        /** 노선 조합 (같은 노선을 다른 역에서 타는 길은 하나로 본다) */
+        String lines() {
+            return board.line() + (transferB == null ? "" : ">" + transferB.line());
         }
 
         /** 원하는 탈것이 아닌 구간 수 (상관없음이면 0) */
@@ -280,15 +390,24 @@ public class TransitGuide {
      * ({@link com.example.japantravelplanner.itinerary.dto.ItineraryResponseDto.TransitLookup#with})
      */
     public com.example.japantravelplanner.itinerary.dto.ItineraryResponseDto.TransitLookup lookup() {
+        return lookup(TransitPreference.ANY);
+    }
+
+    private com.example.japantravelplanner.itinerary.dto.ItineraryResponseDto.TransitLookup lookup(TransitPreference pref) {
         return new com.example.japantravelplanner.itinerary.dto.ItineraryResponseDto.TransitLookup() {
             @Override
             public Optional<TransitPlan> plan(double fromLat, double fromLng, double toLat, double toLng) {
-                return TransitGuide.this.plan(fromLat, fromLng, toLat, toLng);
+                return TransitGuide.this.plan(fromLat, fromLng, toLat, toLng, pref);
+            }
+
+            @Override
+            public List<RouteOption> options(double fromLat, double fromLng, double toLat, double toLng) {
+                return TransitGuide.this.options(fromLat, fromLng, toLat, toLng, pref);
             }
 
             @Override
             public com.example.japantravelplanner.itinerary.dto.ItineraryResponseDto.TransitLookup with(TransitPreference preference) {
-                return (a, b, c, d) -> TransitGuide.this.plan(a, b, c, d, preference);
+                return lookup(preference == null ? TransitPreference.ANY : preference);
             }
         };
     }
