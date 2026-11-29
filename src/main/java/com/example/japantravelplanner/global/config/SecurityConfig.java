@@ -38,6 +38,7 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtTokenProvider jwtTokenProvider;
+    private final com.example.japantravelplanner.admin.AdminAccess adminAccess;
 
     @Value("${app.cors.allowed-origins}")
     private String allowedOrigins;
@@ -75,6 +76,8 @@ public class SecurityConfig {
                                 "/api/restaurants/*/details", "/api/restaurants/*/photo").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/restaurants/**", "/api/attractions/**").permitAll()
                         .requestMatchers("/error").permitAll()
+                        // 관리자 페이지 (11-29): 요청마다 DB 권한 확인
+                        .requestMatchers("/api/admin/**").access(adminAccess)
                         // 그 외 모든 요청은 인증 필요
                         .anyRequest().authenticated()
                 )

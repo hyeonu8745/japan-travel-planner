@@ -30,8 +30,18 @@ public class User {
     @Column(nullable = false)
     private String nickname;
 
+    /** 권한 (11-29, V16). 관리자 지정은 환경 변수 ADMIN_EMAILS(서버 켤 때) 또는 SQL */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "role", nullable = false, length = 10)
+    @Builder.Default
+    private UserRole role = UserRole.USER;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
+
+    public boolean isAdmin() {
+        return role == UserRole.ADMIN;
+    }
 
     /** 처음 저장할 때 가입 시각을 넣는다 */
     @PrePersist

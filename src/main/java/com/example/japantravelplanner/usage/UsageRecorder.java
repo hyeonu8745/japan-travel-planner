@@ -61,9 +61,9 @@ public class UsageRecorder {
         });
     }
 
-    /** 상한에 걸림 (429) */
-    public void limitHit(String message) {
-        insert(UsageKind.LIMIT_HIT, cut(message, 60), 1, null, null, 0);
+    /** 상한에 걸림 (429). detail = 상한 이름 (LimitKey), 없으면 문구 */
+    public void limitHit(String code) {
+        insert(UsageKind.LIMIT_HIT, cut(code, 60), 1, null, null, 0);
     }
 
     /** 이 사용자가 오늘(정책 시간대) 이 종류를 몇 번 썼는지 */

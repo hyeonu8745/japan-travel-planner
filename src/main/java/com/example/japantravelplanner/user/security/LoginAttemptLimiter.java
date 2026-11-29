@@ -46,7 +46,7 @@ public class LoginAttemptLimiter {
         }
         if (a.failures() >= props.getMaxFailures()) {
             long minutes = Math.max(1, (Duration.between(now, a.lastFailure().plus(lockDuration())).toSeconds() + 59) / 60);
-            throw new TooManyRequestsException("로그인 시도가 너무 많아요. " + minutes + "분 뒤에 다시 시도해주세요.");
+            throw new TooManyRequestsException("LOGIN_LOCK", "로그인 시도가 너무 많아요. " + minutes + "분 뒤에 다시 시도해주세요.");
         }
     }
 

@@ -99,7 +99,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TooManyRequestsException.class)
     public ResponseEntity<Map<String, String>> handleTooManyRequests(TooManyRequestsException e) {
         // 상한에 걸린 기록 (11-29 비용 정책, 관리자 페이지에서 본다)
-        if (usageRecorder != null) usageRecorder.limitHit(e.getMessage());
+        if (usageRecorder != null) usageRecorder.limitHit(e.getCode() != null ? e.getCode() : e.getMessage());
         return error(HttpStatus.TOO_MANY_REQUESTS, e.getMessage(), "요청이 너무 많습니다.");
     }
 

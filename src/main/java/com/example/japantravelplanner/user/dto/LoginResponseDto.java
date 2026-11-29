@@ -12,4 +12,6 @@ public class LoginResponseDto {
     private String accessToken;
     private Long userId;
     private String nickname;
+    /** 관리자인지 (11-29). true 면 화면에 관리자 메뉴 */
+    private boolean admin;
 }

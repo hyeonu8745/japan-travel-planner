@@ -107,21 +107,51 @@ public enum DayTripRoute {
 
     /** 역 ↔ 역 편도 시간(분) */
     public int minutes() {
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.minutes() : minutes;
+    }
+
+    /** 코드에 적힌 값 (관리자 화면의 "원래 값") */
+    public int baseMinutes() {
         return minutes;
+    }
+
+    public int baseFareYen() {
+        return fareYen;
+    }
+
+    public String baseLabel() {
+        return label;
+    }
+
+    public boolean baseVerified() {
+        return verified;
+    }
+
+    /** 양쪽 도시 */
+    public City cityA() {
+        return a;
+    }
+
+    public City cityB() {
+        return b;
     }
 
     /** 역 ↔ 역 편도 운임(엔, 대인 1인) */
     public int fareYen() {
-        return fareYen;
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.fareYen() : fareYen;
     }
 
     /** 타는 것 (예: JR 신쾌속, 고속버스 (예약)) */
     public String label() {
-        return label;
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.label() : label;
     }
 
     /** 공식·검색 사이트 값 그대로면 true, 다른 값으로 구했거나 다시 확인할 값이면 false */
     public boolean verified() {
-        return verified;
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.verified() : verified;
     }
 }

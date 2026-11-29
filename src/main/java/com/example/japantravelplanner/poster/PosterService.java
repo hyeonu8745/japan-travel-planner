@@ -35,6 +35,26 @@ import java.util.concurrent.Executor;
 @Service
 public class PosterService {
 
+    // 관리자는 상한 없음 (11-29). 없으면(테스트) 모두 상한
+    private com.example.japantravelplanner.usage.LimitExemption limitExemption;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLimitExemption(com.example.japantravelplanner.usage.LimitExemption limitExemption) {
+        this.limitExemption = limitExemption;
+    }
+
+    private boolean exempt(Long userId) {
+        return limitExemption != null && limitExemption.isExempt(userId);
+    }
+
+    // 관리자 화면에서 바꾼 상한 (11-29). 없으면(테스트) 설정값
+    private com.example.japantravelplanner.usage.PolicySettings policySettings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicySettings(com.example.japantravelplanner.usage.PolicySettings policySettings) {
+        this.policySettings = policySettings;
+    }
+
     // 하루 = 한국 시간 자정부터 (11-29, app.policy.zone). 없으면(테스트) 한국 시간
     private com.example.japantravelplanner.usage.UsagePolicy usagePolicy;
 
@@ -105,8 +125,8 @@ public class PosterService {
                         .ifPresent(p -> {
                             throw new ConflictException("포스터를 그리는 중이에요. 다 그려진 뒤에 다시 만들 수 있어요.");
                         });
-                if (remaining(tripId) <= 0) {
-                    throw new TooManyRequestsException("오늘은 이 여행의 포스터를 더 만들 수 없어요. 내일 다시 시도해주세요.");
+                if (remaining(tripId) <= 0 && !exempt(userId)) {
+                    throw new TooManyRequestsException("POSTER_TRIP_DAILY", "오늘은 이 여행의 포스터를 더 만들 수 없어요. 내일 다시 시도해주세요.");
                 }
                 return t;
             });
@@ -267,7 +287,8 @@ public class PosterService {
     private int remaining(Long tripId) {
         long used = posterRepository.countUsed(tripId,
                 com.example.japantravelplanner.usage.DayBoundary.startOfTodayForEntities(usagePolicy));
-        return (int) Math.max(0, props.getDailyLimit() - used);
+        int limit = policySettings != null ? policySettings.limit(com.example.japantravelplanner.usage.LimitKey.POSTER_TRIP_DAILY) : props.getDailyLimit();
+        return (int) Math.max(0, limit - used);
     }
 
     /** 그리는 중으로 너무 오래 남았는지 (서버 재시작 등으로 끝나지 못한 묶음) */

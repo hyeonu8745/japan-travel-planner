@@ -60,12 +60,32 @@ import java.util.Set;
 @Service
 public class ItineraryGenerationService {
 
+    // 관리자는 상한 없음 (11-29). 없으면(테스트) 모두 상한
+    private com.example.japantravelplanner.usage.LimitExemption limitExemption;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLimitExemption(com.example.japantravelplanner.usage.LimitExemption limitExemption) {
+        this.limitExemption = limitExemption;
+    }
+
+    private boolean exempt(Long userId) {
+        return limitExemption != null && limitExemption.isExempt(userId);
+    }
+
     static final int DAILY_GENERATION_LIMIT = 5;
 
 
     // 여행 하나당 24시간 안에 AI로 만들 수 있는 횟수 (AI 비용 대책). 요금제별로 바꿀 수 있게 설정으로 뺐다
     @Value("${app.itinerary.daily-generation-limit:5}")
     private int dailyGenerationLimit = DAILY_GENERATION_LIMIT;
+
+    // 관리자 화면에서 바꾼 상한 (11-29). 없으면(테스트) 설정값
+    private com.example.japantravelplanner.usage.PolicySettings policySettings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicySettings(com.example.japantravelplanner.usage.PolicySettings policySettings) {
+        this.policySettings = policySettings;
+    }
 
     // 하루 = 한국 시간 자정부터 (11-29, app.policy.zone). 없으면(테스트) 한국 시간
     private com.example.japantravelplanner.usage.UsagePolicy usagePolicy;
@@ -172,8 +192,9 @@ public class ItineraryGenerationService {
         long recent = itineraryRepository.countByTripIdAndSourceAndCreatedAtAfter(
                 tripId, ItinerarySource.GENERATED,
                 com.example.japantravelplanner.usage.DayBoundary.startOfTodayForEntities(usagePolicy));
-        if (recent >= dailyGenerationLimit) {
-            throw new TooManyRequestsException("오늘은 이 여행의 일정을 더 만들 수 없어요. 내일 다시 시도해주세요.");
+        int limit = policySettings != null ? policySettings.limit(com.example.japantravelplanner.usage.LimitKey.ITINERARY_TRIP_DAILY) : dailyGenerationLimit;
+        if (recent >= limit && !exempt(userId)) {
+            throw new TooManyRequestsException("ITINERARY_TRIP_DAILY", "오늘은 이 여행의 일정을 더 만들 수 없어요. 내일 다시 시도해주세요.");
         }
 
         TripPreference preference = preferenceRepository.findByTripId(tripId).orElse(null);

@@ -47,6 +47,18 @@ import java.util.stream.Collectors;
 @Service
 public class ChatService {
 
+    // 관리자는 상한 없음 (11-29). 없으면(테스트) 모두 상한
+    private com.example.japantravelplanner.usage.LimitExemption limitExemption;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLimitExemption(com.example.japantravelplanner.usage.LimitExemption limitExemption) {
+        this.limitExemption = limitExemption;
+    }
+
+    private boolean exempt(Long userId) {
+        return limitExemption != null && limitExemption.isExempt(userId);
+    }
+
     /** 서버가 생성 준비로 넘길 때 붙이는 말 (AI가 덧붙인 질문은 답하지 않아도 된다고 알려준다) */
     static final String READY_BY_SERVER = "위 질문은 답하지 않으셔도 괜찮아요. 지금까지 말씀해 주신 내용으로 일정을 만들 수 있어요. 이제 일정을 만들어드릴까요?";
 
@@ -60,7 +72,16 @@ public class ChatService {
         this.usagePolicy = usagePolicy;
     }
 
+    // 관리자 화면에서 바꾼 상한 (11-29). 없으면(테스트) 설정값
+    private com.example.japantravelplanner.usage.PolicySettings policySettings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicySettings(com.example.japantravelplanner.usage.PolicySettings policySettings) {
+        this.policySettings = policySettings;
+    }
+
     private int hourlyLimit() {
+        if (policySettings != null) return policySettings.limit(com.example.japantravelplanner.usage.LimitKey.CHAT_USER_HOURLY);
         return usagePolicy == null ? HOURLY_MESSAGE_LIMIT : usagePolicy.getChatHourlyLimit();
     }
     private static final int MAX_CONSTRAINTS = 30;
@@ -124,8 +145,8 @@ public class ChatService {
         Trip trip = TripAccess.owned(tripRepository, userId, tripId);
         long recentCount = chatMessageRepository.countByTripUserIdAndRoleAndCreatedAtAfter(
                 userId, ChatRole.USER, LocalDateTime.now().minusHours(1));
-        if (recentCount >= hourlyLimit()) {
-            throw new TooManyRequestsException("메시지를 너무 많이 보냈습니다. 잠시 후 다시 시도해주세요.");
+        if (recentCount >= hourlyLimit() && !exempt(userId)) {
+            throw new TooManyRequestsException("CHAT_USER_HOURLY", "메시지를 너무 많이 보냈습니다. 잠시 후 다시 시도해주세요.");
         }
         return trip.getStatus();
     }

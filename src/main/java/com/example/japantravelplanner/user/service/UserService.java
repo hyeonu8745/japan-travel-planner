@@ -97,6 +97,7 @@ public class UserService {
                 .accessToken(jwtTokenProvider.createToken(user.getId()))
                 .userId(user.getId())
                 .nickname(user.getNickname())
+                .admin(user.isAdmin())
                 .build();
     }
 

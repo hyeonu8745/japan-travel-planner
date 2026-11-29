@@ -72,7 +72,61 @@ public enum MoveRoute {
             return Optional.of(new Leg(r.stationOf(from), r.stationOf(to), r.minutes(), r.fareYen(), r.label(), r.verified()));
         }
         return Arrays.stream(values()).filter(r -> (r.a == from && r.b == to) || (r.a == to && r.b == from)).findFirst()
-                .map(r -> new Leg(r.stationOf(from), r.stationOf(to), r.minutes, r.fareYen, r.label, r.verified));
+                .map(r -> new Leg(r.stationOf(from), r.stationOf(to), r.minutes(), r.fareYen(), r.label(), r.verified()));
+    }
+
+    /** 지금 값 (관리자 화면에서 고쳤으면 그 값) */
+    public int minutes() {
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.minutes() : minutes;
+    }
+
+    public int fareYen() {
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.fareYen() : fareYen;
+    }
+
+    public String label() {
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.label() : label;
+    }
+
+    public boolean verified() {
+        RouteOverrides.Value o = RouteOverrides.of(this);
+        return o != null ? o.verified() : verified;
+    }
+
+    /** 코드에 적힌 값 (관리자 화면의 "원래 값") */
+    public int baseMinutes() {
+        return minutes;
+    }
+
+    public int baseFareYen() {
+        return fareYen;
+    }
+
+    public String baseLabel() {
+        return label;
+    }
+
+    public boolean baseVerified() {
+        return verified;
+    }
+
+    public City cityA() {
+        return a;
+    }
+
+    public City cityB() {
+        return b;
+    }
+
+    public DayTripRoute.Station stationA() {
+        return aStation;
+    }
+
+    public DayTripRoute.Station stationB() {
+        return bStation;
     }
 
     private DayTripRoute.Station stationOf(City city) {
