@@ -22,6 +22,13 @@ public final class StayTimes {
     public static final int LUNCH = 60;
     public static final int DINNER = 90;
 
+    /**
+     * 종류로는 맞지 않는 곳의 체류 시간(분, 속도 배율 없음). 오가는 탈것·산길이 체류에 들어가는 곳.
+     * 弥山: 모미지다니역 → 로프웨이 약 15분(갈아타기 포함) → 시시이와역에서 산꼭대기까지 걸어서 약 30분, 돌아올 때도 같음
+     * + 꼭대기 경치 약 20분 → 약 2시간 (11-29, 로프웨이 안내 기준. 신사에서 로프웨이역까지 이동은 이동 시간으로 따로 계산)
+     */
+    static final Map<String, Integer> FIXED_MINUTES = Map.of("弥山山頂展望台", 120);
+
     private static final Map<Set<String>, Integer> RULES = new LinkedHashMap<>();
 
     static {
@@ -43,6 +50,8 @@ public final class StayTimes {
      */
     public static int of(Attraction attraction, double multiplier) {
         if (FullDayParks.isFullDay(attraction)) return FullDayParks.STAY_MINUTES;
+        Integer fixed = FIXED_MINUTES.get(attraction.getName());
+        if (fixed != null) return fixed;
         return scaled(baseOf(attraction.typesOrKind()), multiplier);
     }
 

@@ -1,8 +1,6 @@
 # 꼭 가는 관광지 중 Overpass 이름 검색이 끝내 안 된 곳을 직접 넣는 목록 (10-28).
 # 좌표는 우리 OSM 데이터(osm_popular sweep·편의시설·철도)에 있는 점을 먼저 쓰고, 없으면 지도에서 확인한 대표 지점.
 # city	must_see.tsv의 찾을 이름(그대로)	한국어	이름	lat	lng	osmId	wikidata	kind
-yufuin	由布院駅	유후인역	由布院駅	33.2633	131.3553	manual/yufuin-station		ATTRACTION
-yufuin	由布岳	유후다케	由布岳 正面登山口	33.2648886	131.3966219	way/160898589		VIEW
 yufuin	湯の坪街道	유노쓰보 거리	湯の坪街道	33.2655	131.3615	manual/yunotsubo-kaido		ATTRACTION
 beppu	海地獄	우미지고쿠	海地獄	33.3168291	131.4687339	way/418202285	Q135237471	ATTRACTION
 beppu	血の池地獄	지노이케지고쿠	血の池地獄	33.3271796	131.4781175	way/244615363	Q124459383	ATTRACTION

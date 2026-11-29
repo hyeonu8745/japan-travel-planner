@@ -98,7 +98,7 @@ public class DayScheduler {
 
         // 점심 식당이 그날 관광지 어디와도 멀면(섬·산처럼 근처에 식당이 없어 숙소 쪽에서 먹는 날)
         // 관광을 모두 마치고 나와서 늦은 점심 (11-29 사용자 결정: 미야지마는 섬에서 나와 늦은 점심)
-        boolean lateLunch = plan.lunch != null && isAwayFromStops(meals.lunch(), plan);
+        boolean lateLunch = plan.lunch != null && isLateLunch(route, meals);
         if (lateLunch) {
             plan.morning.addAll(plan.afternoon);
             plan.afternoon.clear();
@@ -113,7 +113,8 @@ public class DayScheduler {
         for (int i = 0; i < MAX_REPAIRS; i++) {
             Sim sim = simulate(plan, ctx);
 
-            if (sim.lunchLate && !plan.morning.isEmpty()) {
+            // 늦은 점심 날은 관광을 점심 뒤로 옮기지 않는다 (섬에 다시 들어가게 된다)
+            if (sim.lunchLate && !plan.morning.isEmpty() && !lateLunch) {
                 plan = moveLowestMorningToAfternoon(plan, ctx);
                 continue;
             }
@@ -356,16 +357,24 @@ public class DayScheduler {
         return plan;
     }
 
-    /** 늦은 점심을 허용하는 시각 (관광을 마치고 나와서 먹는 날) */
-    static final int LATE_LUNCH_LATEST = 15 * 60;
+    /**
+     * 늦은 점심을 허용하는 시각 (관광을 마치고 나와서 먹는 날). 미야지마는 신사 + 미센(로프웨이 2시간)을 보고
+     * 숙소 쪽으로 돌아오면 15시를 넘긴다 (11-29)
+     */
+    static final int LATE_LUNCH_LATEST = 16 * 60;
 
-    /** 점심 식당이 그날 모든 관광지에서 3km 넘게 떨어졌는지 */
-    private static boolean isAwayFromStops(PlannedMeal lunch, Plan plan) {
-        Restaurant r = lunch.chosen().restaurant();
-        if (r.getLocation() == null || plan.attractions().isEmpty()) return false;
+    /**
+     * 관광을 모두 마치고 나와서 먹는 늦은 점심인지: 점심 식당이 그날 모든 낮 관광지에서 3km 넘게 떨어졌다
+     * (섬·산처럼 근처에 식당이 없어 숙소 쪽에서 찾은 날)
+     */
+    public static boolean isLateLunch(DayRoute route, DayMeals meals) {
+        if (meals.lunch() == null || !meals.lunch().found()) return false;
+        Restaurant r = meals.lunch().chosen().restaurant();
+        List<ScoredAttraction> stops = route.daytime();
+        if (r.getLocation() == null || stops.isEmpty()) return false;
         double lat = r.getLocation().getY(), lng = r.getLocation().getX();
-        return plan.attractions().stream().allMatch(i ->
-                GeoUtils.distanceMeters(lat, lng, i.attraction.lat(), i.attraction.lng()) > MealPlanner.HOTEL_FALLBACK_METERS);
+        return stops.stream().allMatch(a ->
+                GeoUtils.distanceMeters(lat, lng, a.lat(), a.lng()) > MealPlanner.HOTEL_FALLBACK_METERS);
     }
 
     private static boolean isMustSee(Item item) {

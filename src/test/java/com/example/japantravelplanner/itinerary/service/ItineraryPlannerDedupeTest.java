@@ -63,4 +63,47 @@ class ItineraryPlannerDedupeTest {
 
         assertThat(ItineraryPlanner.withoutUsed(day, Set.of(), Set.of()).candidates()).containsExactly(weakMust, good);
     }
+
+    // ── 늦은 점심 뒤 시내 후보 (11-29 미야지마) ──
+
+    private static final org.locationtech.jts.geom.GeometryFactory GF =
+            new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+
+    private static ScoredAttraction at(long id, String name, double lat, double lng, double score, boolean mustSee) {
+        return new ScoredAttraction(Attraction.builder().id(id).name(name).types("tourist_attraction").mustSee(mustSee)
+                .location(GF.createPoint(new org.locationtech.jts.geom.Coordinate(lng, lat))).build(),
+                TripZone.SHINJUKU, score);
+    }
+
+    private static com.example.japantravelplanner.itinerary.planner.PlannedMeal lunchAt(double lat, double lng) {
+        var r = com.example.japantravelplanner.restaurant.entity.Restaurant.builder().id(9L).name("역 앞 점심")
+                .location(GF.createPoint(new org.locationtech.jts.geom.Coordinate(lng, lat))).build();
+        return new com.example.japantravelplanner.itinerary.planner.PlannedMeal(
+                com.example.japantravelplanner.itinerary.meal.Meal.LUNCH, null,
+                new com.example.japantravelplanner.itinerary.meal.RestaurantCandidate(r, 100, 3.6, false), List.of(), false);
+    }
+
+    @Test
+    void 늦은_점심_뒤에는_점심_근처_시내_후보를_점수순으로() {
+        ScoredAttraction ekie = at(1, "ekie", 34.3975, 132.4755, 4.8, false);
+        ScoredAttraction hondori = at(2, "本通", 34.3931, 132.4570, 4.9, true);      // 약 1.8km
+        ScoredAttraction weak = at(3, "작은 신사", 34.3960, 132.4740, 4.2, false);   // 점수 낮음
+        ScoredAttraction used = at(4, "오리즈루 타워", 34.3963, 132.4540, 5.0, true); // 앞 날짜에 들어감
+        ScoredAttraction later = at(5, "縮景園", 34.4002, 132.4675, 5.2, true);      // 뒤 날짜 후보
+        ScoredAttraction far = at(6, "먼 곳", 34.3500, 132.4000, 5.5, true);         // 2km 밖
+
+        List<ScoredAttraction> spares = ItineraryPlanner.lateLunchSpares(List.of(ekie, hondori, weak, used, later, far),
+                lunchAt(34.3970, 132.4750), LocalDate.of(2026, 12, 2), Set.of(4L), Set.of(), Set.of(), Set.of(5L));
+
+        assertThat(spares).containsExactly(hondori, ekie);
+    }
+
+    @Test
+    void 뒤_날짜_후보는_앞쪽_하루_관광지_수만큼만_예약한다() {
+        DayZone d1 = new DayZone(1, LocalDate.of(2026, 12, 1), TripZone.SHINJUKU, List.of(spot(1, "a")));
+        DayZone d2 = new DayZone(2, LocalDate.of(2026, 12, 2), TripZone.SHINJUKU, List.of(spot(2, "b")));
+        DayZone d3 = new DayZone(3, LocalDate.of(2026, 12, 3), TripZone.SHINJUKU, List.of(spot(3, "c"), spot(4, "d"), spot(5, "e")));
+
+        assertThat(ItineraryPlanner.laterPicks(List.of(d1, d2, d3), 1, 2)).containsExactlyInAnyOrder(3L, 4L);
+    }
 }

@@ -50,4 +50,13 @@ class StayTimesTest {
         assertThat(StayTimes.scaled(StayTimes.LUNCH, 1.3)).isEqualTo(80);    // 78 → 80
         assertThat(StayTimes.scaled(StayTimes.DINNER, 0.85)).isEqualTo(75);  // 76.5 → 75
     }
+
+    @Test
+    void 미센_전망대는_로프웨이와_산길을_포함해_2시간() {
+        // 11-29: 전망대 종류라 40분으로 잡혔다. 로프웨이 왕복 약 30분 + 걸어서 왕복 약 60분 + 경치
+        var misen = com.example.japantravelplanner.attraction.entity.Attraction.builder()
+                .name("弥山山頂展望台").kind(com.example.japantravelplanner.attraction.entity.AttractionKind.VIEW).build();
+        assertThat(StayTimes.of(misen, 1.0)).isEqualTo(120);
+        assertThat(StayTimes.of(misen, 0.8)).isEqualTo(120);   // 탈것·산길 시간은 여행 속도와 상관없음
+    }
 }

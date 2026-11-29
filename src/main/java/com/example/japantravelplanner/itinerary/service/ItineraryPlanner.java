@@ -2,6 +2,7 @@ package com.example.japantravelplanner.itinerary.service;
 
 import com.example.japantravelplanner.attraction.repository.AttractionRepository;
 import com.example.japantravelplanner.itinerary.candidate.AttractionScorer;
+import com.example.japantravelplanner.global.util.GeoUtils;
 import com.example.japantravelplanner.itinerary.candidate.BrandKey;
 import com.example.japantravelplanner.itinerary.candidate.DayZone;
 import com.example.japantravelplanner.itinerary.candidate.DayZonePlanner;
@@ -149,6 +150,17 @@ public class ItineraryPlanner {
                 scheduled = dayScheduler.schedule(route, meals, window, start, options,
                         trip.getTravelPace().getStayMultiplier());
             }
+            // 섬에서 나와 늦은 점심을 먹는 날(미야지마)은 점심 장소 근처 시내 관광지로 저녁 전 빈 시간을 채운다 (11-29 사용자 결정)
+            if (DayScheduler.isLateLunch(route, meals)) {
+                List<ScoredAttraction> extra = lateLunchSpares(planned.scored(), meals.lunch(), day.date(),
+                        usedIds, usedBrands, nightIds, laterPicks(zones, i, limit));
+                if (!extra.isEmpty()) {
+                    route = new DayRoute(route.day(), route.morning(), route.afternoon(), route.night(), extra,
+                            route.legs(), route.endLeg(), route.travelMinutes());
+                    scheduled = dayScheduler.schedule(route, meals, window, start, options,
+                            trip.getTravelPace().getStayMultiplier());
+                }
+            }
             // 오후 쉬는 시간 카페 한 곳 (시간이 남는 날만, 같은 가게는 여행 전체에서 한 번)
             scheduled = cafePlanner.addBreak(scheduled, window, start, options, filter, history.usedIds());
             if (parkDay) scheduled = withNote(scheduled, FullDayParks.NOTE);
@@ -168,6 +180,42 @@ public class ItineraryPlanner {
             scheduledDays.add(scheduled);
         }
         return new Result(options, nightView, budget, scheduledDays, windows);
+    }
+
+    /** 늦은 점심 뒤 빈 시간을 채울 시내 후보를 찾는 반경 (점심 식당에서) */
+    static final double LATE_LUNCH_SPARE_METERS = 2000;
+    static final int LATE_LUNCH_SPARES = 3;
+
+    /**
+     * 늦은 점심 뒤에 넣을 예비 관광지: 점심 식당 2km 안, 칸 채우기 최소 점수 이상(또는 꼭 가는 곳), 그날 닫지 않는 곳,
+     * 앞 날짜에 들어간 곳·야경 장소·뒤 날짜에 들어갈 곳은 빼고 점수순 3곳
+     */
+    static List<ScoredAttraction> lateLunchSpares(List<ScoredAttraction> scored, PlannedMeal lunch, java.time.LocalDate date,
+                                                  Set<Long> usedIds, Set<String> usedBrands, Set<Long> nightIds,
+                                                  Set<Long> laterPicks) {
+        var location = lunch.chosen().restaurant().getLocation();
+        if (location == null) return List.of();
+        double lat = location.getY(), lng = location.getX();
+        return scored.stream()
+                .filter(c -> GeoUtils.distanceMeters(lat, lng, c.lat(), c.lng()) <= LATE_LUNCH_SPARE_METERS)
+                .filter(c -> Boolean.TRUE.equals(c.attraction().getMustSee()) || c.score() >= MIN_FILL_SCORE)
+                .filter(c -> !FullDayParks.isFullDay(c.attraction()))
+                .filter(c -> !SeasonalClosures.closedOn(c.attraction(), date))
+                .filter(c -> !usedIds.contains(c.attraction().getId()) && !nightIds.contains(c.attraction().getId())
+                        && !laterPicks.contains(c.attraction().getId()))
+                .filter(c -> !usedBrands.contains(BrandKey.of(c.attraction().getName())))
+                .sorted(java.util.Comparator.comparingDouble(ScoredAttraction::score).reversed())
+                .limit(LATE_LUNCH_SPARES)
+                .toList();
+    }
+
+    /** 뒤 날짜에 들어갈 가능성이 높은 곳 (그날 후보 앞쪽 limit 곳). 늦은 점심 날이 뒤 날짜의 대표 명소를 가져가지 않게 */
+    static Set<Long> laterPicks(List<DayZone> zones, int today, int limit) {
+        Set<Long> ids = new HashSet<>();
+        for (int j = today + 1; j < zones.size(); j++) {
+            zones.get(j).candidates().stream().limit(limit).forEach(c -> ids.add(c.attraction().getId()));
+        }
+        return ids;
     }
 
     /** 그날 안내 문장을 하나 더 붙인다 */

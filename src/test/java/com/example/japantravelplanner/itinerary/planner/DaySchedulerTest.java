@@ -442,7 +442,7 @@ class DaySchedulerTest {
                 HOTEL, transit, 1.0);
 
         assertThat(names(day)).containsExactly("섬 신사", "섬 전망대", "숙소 근처 점심");
-        assertThat(find(day, StopType.LUNCH).arrival()).isBeforeOrEqualTo(LocalTime.of(15, 0));
+        assertThat(find(day, StopType.LUNCH).arrival()).isBeforeOrEqualTo(LocalTime.of(16, 0));
         assertThat(day.warnings()).anyMatch(w -> w.contains("늦은 점심"));
         assertThat(day.dropped()).isEmpty();
     }
