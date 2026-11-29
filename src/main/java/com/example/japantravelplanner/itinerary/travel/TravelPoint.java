@@ -30,6 +30,7 @@ public record TravelPoint(String name, double lat, double lng) {
 
     /** 일정 항목: 관광지면 관광지, 나머지(점심·저녁·카페)는 식당 위치 */
     public static TravelPoint of(ItineraryStop stop) {
+        if (stop.isGooglePlace()) return of(stop.placeDisplayName(), stop.placeLocation());   // 구글 지도 링크로 넣은 곳 (11-29)
         return stop.getType() == StopType.ATTRACTION ? of(stop.getAttraction()) : of(stop.getRestaurant());
     }
 

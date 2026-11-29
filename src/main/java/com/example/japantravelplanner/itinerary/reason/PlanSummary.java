@@ -123,8 +123,8 @@ public final class PlanSummary {
 
     /** 한국어 이름이 있으면 그것을 (화면 일정표와 같은 이름) */
     private static String displayName(ItineraryStop stop) {
-        String nameKo = stop.getAttraction().getNameKo();
-        return nameKo == null || nameKo.isBlank() ? stop.getAttraction().getName() : nameKo;
+        String nameKo = stop.placeDisplayNameKo();
+        return nameKo == null || nameKo.isBlank() ? stop.placeDisplayName() : nameKo;
     }
 
     /** 이름 목록 (많으면 앞의 몇 곳 + "외 N곳") */

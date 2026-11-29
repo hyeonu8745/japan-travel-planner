@@ -46,6 +46,7 @@ public final class StopReasons {
     public static List<StopReason> of(ItineraryStop stop, ReasonContext context) {
         ReasonContext ctx = ReasonContext.orNone(context);
         List<StopReason> reasons = new ArrayList<>();
+        if (stop.isGooglePlace()) return List.of();   // 사용자가 링크로 넣은 곳 (고른 이유가 없다)
         if (stop.getType() == StopType.ATTRACTION) {
             addAttractionReasons(reasons, stop.getAttraction(), ctx);
         } else {

@@ -330,7 +330,8 @@ public class ItineraryAttractionEditService {
         Target base = null;
         int outdoor = 0;
         for (ItineraryStop stop : day.getStops()) {
-            if (stop.getType() != StopType.ATTRACTION || Shelter.of(stop.getAttraction()) != Shelter.OUTDOOR) continue;
+            if (stop.getType() != StopType.ATTRACTION || stop.getAttraction() == null
+                    || Shelter.of(stop.getAttraction()) != Shelter.OUTDOOR) continue;
             outdoor++;
             Target target = targetFor(trip, latest, day, stop);
             if (base == null) base = target;
@@ -362,9 +363,9 @@ public class ItineraryAttractionEditService {
             ItineraryStop s = dayStops.get(i);
             Swap swap = plan.swaps().get(s);
             String name = swap != null ? swap.attraction().getName()
-                    : s.getAttraction() != null ? s.getAttraction().getName() : s.getRestaurant().getName();
+                    : s.placeDisplayName();
             String nameKo = swap != null ? swap.attraction().getNameKo()
-                    : s.getAttraction() != null ? s.getAttraction().getNameKo() : s.getRestaurant().getNameKo();
+                    : s.placeDisplayNameKo();
             RetimedStop timed = plan.retimed() == null ? null : plan.retimed().stops().get(i);
             stops.add(new RainPlanDto.PreviewStopDto(s.getStopOrder(), s.getType(), name, nameKo,
                     timed == null ? s.getArrivalTime() : timed.arrival(),
@@ -464,6 +465,9 @@ public class ItineraryAttractionEditService {
         Itinerary latest = found.latest();
         ItineraryDay day = found.day();
         ItineraryStop stop = found.stop();
+        if (stop.isGooglePlace()) {
+            throw new BadRequestException(ItineraryEditService.GOOGLE_PLACE_MESSAGE);
+        }
         if (stop.getType() != StopType.ATTRACTION) {
             throw new BadRequestException("관광지 항목만 바꿀 수 있어요. 식당은 식당 교체를 이용해주세요.");
         }

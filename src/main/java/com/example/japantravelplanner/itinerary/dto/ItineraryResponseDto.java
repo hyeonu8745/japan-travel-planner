@@ -121,20 +121,38 @@ public record ItineraryResponseDto(
             RestaurantDto restaurant,
             List<AlternativeDto> alternatives,
             List<StopReason> reasons,
-            String nameKo             // 한국어 이름 (없으면 null → 화면은 name). 화면은 "한국어 + 작게 원래 이름"
+            String nameKo,            // 한국어 이름 (없으면 null → 화면은 name). 화면은 "한국어 + 작게 원래 이름"
+            GooglePlaceDto place      // 구글 지도 링크로 넣은 곳이면 장소 정보 (attraction·restaurant 는 null, 11-29)
     ) {
+
+        /** Google 장소 없이 (예전 모양) */
+        public StopDto(Long id, int order, StopType type, String name, LocalTime arrival, LocalTime departure,
+                       int stayMinutes, int waitMinutes, TravelDto travel, Double lat, Double lng,
+                       AttractionDto attraction, RestaurantDto restaurant, List<AlternativeDto> alternatives,
+                       List<StopReason> reasons, String nameKo) {
+            this(id, order, type, name, arrival, departure, stayMinutes, waitMinutes, travel, lat, lng,
+                    attraction, restaurant, alternatives, reasons, nameKo, null);
+        }
 
         /** 한국어 이름만 바꾼 복사본 */
         StopDto withNameKo(String value) {
             return new StopDto(id, order, type, name, arrival, departure, stayMinutes, waitMinutes, travel, lat, lng,
-                    attraction, restaurant, alternatives, reasons, value);
+                    attraction, restaurant, alternatives, reasons, value, place);
         }
 
         /** 식당 대안 목록만 바꾼 복사본 */
         StopDto withAlternatives(List<AlternativeDto> value) {
             return new StopDto(id, order, type, name, arrival, departure, stayMinutes, waitMinutes, travel, lat, lng,
-                    attraction, restaurant, value, reasons, nameKo);
+                    attraction, restaurant, value, reasons, nameKo, place);
         }
+    }
+
+    /**
+     * 구글 지도 링크로 넣은 장소 (11-29). 상세(평점·사진·영업시간)는 화면에서 placeId 로 볼 때 받는다.
+     * @param category Google 대표 종류 (예: cafe, museum)
+     * @param mapsUrl  Google 지도에서 이 장소 열기
+     */
+    public record GooglePlaceDto(String placeId, String category, String mapsUrl) {
     }
 
     /**
@@ -377,8 +395,7 @@ public record ItineraryResponseDto(
         List<ItineraryStop> ordered = day.getStops().stream()
                 .sorted(java.util.Comparator.comparingInt(ItineraryStop::getStopOrder)).toList();
         for (ItineraryStop stop : ordered) {
-            org.locationtech.jts.geom.Point at = stop.getAttraction() != null ? stop.getAttraction().getLocation()
-                    : stop.getRestaurant() != null ? stop.getRestaurant().getLocation() : null;
+            org.locationtech.jts.geom.Point at = stop.placeLocation();
             TransitPlan route = null;
             String url = null;
             List<RouteOptionDto> options = List.of();
@@ -442,6 +459,16 @@ public record ItineraryResponseDto(
         TravelDto travel = computed != null ? computed : new TravelDto(stop.getTravelMode(), stop.getTravelMinutes(),
                 stop.getTravelDistanceMeters(), stop.isTravelEstimated());
 
+        if (stop.isGooglePlace()) {
+            org.locationtech.jts.geom.Point p = stop.placeLocation();
+            return new StopDto(stop.getId(), stop.getStopOrder(), stop.getType(), stop.getPlaceName(),
+                    stop.getArrivalTime(), stop.getDepartureTime(), stop.getStayMinutes(), stop.getWaitMinutes(),
+                    travel, GeoUtils.lat(p), GeoUtils.lng(p), null, null, List.of(), List.of(), stop.getPlaceNameKo(),
+                    new GooglePlaceDto(stop.getPlaceId(), stop.getPlaceCategory(),
+                            "https://www.google.com/maps/search/?api=1&query=" + java.net.URLEncoder.encode(
+                                    stop.getPlaceName() == null ? "" : stop.getPlaceName(), java.nio.charset.StandardCharsets.UTF_8)
+                                    + "&query_place_id=" + stop.getPlaceId()));
+        }
         if (stop.getType() == StopType.ATTRACTION) {
             Attraction a = stop.getAttraction();
             return new StopDto(stop.getId(), stop.getStopOrder(), stop.getType(), a.getName(),

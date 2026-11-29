@@ -34,6 +34,7 @@ public class PlaceLinkService {
     private final GooglePlacesClient places;
     private final KoreanNameTranslator translator;
     private final LinkQuota quota;
+    private final LinkPlaceCache cache;
 
     /** 링크로 찾은 장소와 검사 결과 */
     public record LinkPlace(PlaceItem place, PlaceCheck check) {
@@ -72,7 +73,9 @@ public class PlaceLinkService {
                 PlaceItem.GOOGLE, null, g.id(), g.nameText(), koreanName(g.nameText()), null, null, g.primaryType(),
                 null, null, null, null, null, null, false, null, g.formattedAddress(), lat, lng);
         log.info("[Link] 구글 장소 {} ({})", g.nameText(), g.primaryType());
-        return checked(item, trip, g.types(), g.primaryType(), g.businessStatus());
+        LinkPlace result = checked(item, trip, g.types(), g.primaryType(), g.businessStatus());
+        cache.put(userId, result);   // 넣을 때 이 값을 쓴다
+        return result;
     }
 
     private static LinkPlace checked(PlaceItem item, Trip trip, List<String> types, String primaryType, String status) {

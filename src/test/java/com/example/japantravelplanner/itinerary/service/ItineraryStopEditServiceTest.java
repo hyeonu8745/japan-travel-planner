@@ -70,6 +70,8 @@ class ItineraryStopEditServiceTest {
     private final PlaceTypeLabels typeLabels = mock(PlaceTypeLabels.class);
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final GenerationLock lock = new GenerationLock();
+    private final AttractionRepository attractionRepository = mock(AttractionRepository.class);
+    private final RestaurantRepository restaurantRepository = mock(RestaurantRepository.class);
 
     private final Trip trip = trip();
 
@@ -116,7 +118,7 @@ class ItineraryStopEditServiceTest {
 
         TravelTimeService travel = new TravelTimeService(new TravelProperties(), null);
         service = new ItineraryStopEditService(tripRepository, mock(TripPreferenceRepository.class),
-                itineraryRepository, stopRepository, mock(AttractionRepository.class), mock(RestaurantRepository.class),
+                itineraryRepository, stopRepository, attractionRepository, restaurantRepository,
                 locator, scorer, travel, new TravelProperties(), new DayScheduler(travel), typeLabels, lock,
                 mock(ReasonContextLoader.class), transactionManager);
     }
@@ -495,5 +497,142 @@ class ItineraryStopEditServiceTest {
         // 점심은 걸어간다
         assertThatThrownBy(() -> service.chooseTransit(USER_ID, TRIP_ID, 2L, plan("丸ノ内線").key()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("대중교통으로 가지 않아서");
+    }
+
+    // ── 장소 넣기·바꾸기·옮기기 (11-29, 7·8단계 공통) ──
+
+    private static Attraction tokyoSpot(long id, String name, double lat, double lng) {
+        return Attraction.builder().id(id).name(name).types("tourist_attraction").city(com.example.japantravelplanner.trip.region.City.TOKYO)
+                .location(GF.createPoint(new Coordinate(lng, lat))).build();
+    }
+
+    private static com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto ours(String kind, long id, String stopType, int position) {
+        return new com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto("OUR_DATA", kind, id, null, stopType, position, null, null);
+    }
+
+    @Test
+    void 검색에서_고른_관광지는_후보가_아니어도_권역_안이면_넣는다() {
+        Attraction far = tokyoSpot(41, "검색한 박물관", 35.6605, 139.7390);
+        when(attractionRepository.findById(41L)).thenReturn(Optional.of(far));
+
+        service.addPlace(USER_ID, TRIP_ID, 1, ours("ATTRACTION", 41, null, 1));
+
+        ItineraryDay day1 = savedItinerary().getDays().get(0);
+        assertThat(names(day1)).containsExactly("지금 공원", "검색한 박물관", "점심집", "지금 박물관", "저녁집", "지금 전망대");
+        assertTimesFlow(day1);
+        assertThat(savedItinerary().getChangeNote()).isEqualTo("DAY1 관광지 추가: 검색한 박물관");
+    }
+
+    @Test
+    void 이미_있는_관광지_권역_밖_민감_장소는_넣지_않는다() {
+        when(attractionRepository.findById(11L)).thenReturn(Optional.of(
+                Attraction.builder().id(11L).name("지금 공원").city(com.example.japantravelplanner.trip.region.City.TOKYO)
+                        .location(GF.createPoint(new Coordinate(139.71, 35.68))).build()));
+        Attraction osaka = Attraction.builder().id(42L).name("大阪城").city(com.example.japantravelplanner.trip.region.City.OSAKA)
+                .location(GF.createPoint(new Coordinate(135.52, 34.68))).build();
+        when(attractionRepository.findById(42L)).thenReturn(Optional.of(osaka));
+        Attraction yasukuni = tokyoSpot(43, "靖國神社", 35.694, 139.743);
+        when(attractionRepository.findById(43L)).thenReturn(Optional.of(yasukuni));
+
+        assertThatThrownBy(() -> service.addPlace(USER_ID, TRIP_ID, 1, ours("ATTRACTION", 11, null, 0))).hasMessageContaining("이미 일정에");
+        assertThatThrownBy(() -> service.addPlace(USER_ID, TRIP_ID, 1, ours("ATTRACTION", 42, null, 0))).hasMessageContaining("권역 밖");
+        assertThatThrownBy(() -> service.addPlace(USER_ID, TRIP_ID, 1, ours("ATTRACTION", 43, null, 0))).hasMessageContaining("추천하지 않는");
+        verify(itineraryRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 식당은_점심인지_저녁인지_정해야_하고_카페는_카페_자리로() {
+        Restaurant cafe = Restaurant.builder().id(51L).name("검색한 카페").genre("カフェ")
+                .city(com.example.japantravelplanner.trip.region.City.TOKYO)
+                .location(GF.createPoint(new Coordinate(139.705, 35.69))).build();
+        when(restaurantRepository.findById(51L)).thenReturn(Optional.of(cafe));
+        assertThatThrownBy(() -> service.addPlace(USER_ID, TRIP_ID, 1, ours("RESTAURANT", 51, null, 3)))
+                .hasMessageContaining("점심인지 저녁인지");
+        assertThatThrownBy(() -> service.addPlace(USER_ID, TRIP_ID, 1, ours("CAFE", 51, "ATTRACTION", 3)))
+                .hasMessageContaining("관광지 자리");
+
+        service.addPlace(USER_ID, TRIP_ID, 1, ours("CAFE", 51, null, 3));
+
+        ItineraryDay day1 = savedItinerary().getDays().get(0);
+        ItineraryStop added = day1.getStops().get(3);
+        assertThat(added.getType()).isEqualTo(StopType.CAFE);
+        assertThat(added.getStayMinutes()).isEqualTo(40);
+        assertTimesFlow(day1);
+    }
+
+    @Test
+    void 링크로_찾은_구글_장소를_넣으면_장소_id와_표시_이름_좌표를_저장한다() {
+        var cache = new com.example.japantravelplanner.place.LinkPlaceCache(java.time.Clock.systemUTC());
+        var item = new com.example.japantravelplanner.place.PlaceItem("CAFE", "GOOGLE", null, "ChIJ_cafe", "喫茶ソワレ", "킷사 소와레",
+                null, null, "cafe", null, null, null, null, null, null, false, null, "東京都", 35.6905, 139.7010);
+        cache.put(USER_ID, new com.example.japantravelplanner.place.PlaceLinkService.LinkPlace(item,
+                new com.example.japantravelplanner.place.PlaceCheck(true, List.of(), List.of("숙소에서 약 25km 떨어져 있어요."), "CAFE")));
+        service.setLinkPlaces(cache);
+
+        ItineraryResponseDto response = service.addPlace(USER_ID, TRIP_ID, 1,
+                new com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto("GOOGLE", "CAFE", null, "ChIJ_cafe", null, 2, 30, null));
+
+        ItineraryStop added = savedItinerary().getDays().get(0).getStops().get(2);
+        assertThat(added.isGooglePlace()).isTrue();
+        assertThat(added.getPlaceName()).isEqualTo("喫茶ソワレ");
+        assertThat(added.getPlaceLat()).isEqualTo(35.6905);
+        assertThat(added.getStayMinutes()).isEqualTo(30);
+        var stop = response.days().get(0).stops().get(2);
+        assertThat(stop.place().placeId()).isEqualTo("ChIJ_cafe");
+        assertThat(stop.nameKo()).isEqualTo("킷사 소와레");
+        assertThat(savedItinerary().getDays().get(0).getWarnings()).anyMatch(w -> w.contains("25km"));
+        // 링크를 확인하지 않은 장소 id 는 받지 않는다
+        assertThatThrownBy(() -> service.addPlace(USER_ID, TRIP_ID, 1,
+                new com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto("GOOGLE", "CAFE", null, "ChIJ_other", null, 2, null, null)))
+                .hasMessageContaining("링크를 다시");
+    }
+
+    @Test
+    void 점심을_검색한_식당으로_바꾸면_바꾼_식당은_다시_추천하지_않는다() {
+        Restaurant soba = Restaurant.builder().id(52L).name("검색한 소바집").genre("そば")
+                .city(com.example.japantravelplanner.trip.region.City.TOKYO)
+                .location(GF.createPoint(new Coordinate(139.706, 35.691))).build();
+        when(restaurantRepository.findById(52L)).thenReturn(Optional.of(soba));
+
+        service.replacePlace(USER_ID, TRIP_ID, 2L, ours("RESTAURANT", 52, null, 0));
+
+        ItineraryDay day1 = savedItinerary().getDays().get(0);
+        assertThat(names(day1)).containsExactly("지금 공원", "검색한 소바집", "지금 박물관", "저녁집", "지금 전망대");
+        assertThat(day1.getStops().get(1).getType()).isEqualTo(StopType.LUNCH);   // 역할은 그대로
+        assertThat(trip.getExcludedRestaurantIds()).contains(21L);
+        assertThat(savedItinerary().getChangeNote()).isEqualTo("DAY1 점심: 점심집 → 검색한 소바집");
+    }
+
+    @Test
+    void 다른_날로_옮기면_두_날_모두_다시_계산한다() {
+        service.moveStop(USER_ID, TRIP_ID, 3L, 2, 0, null);
+
+        Itinerary saved = savedItinerary();
+        assertThat(names(saved.getDays().get(0))).containsExactly("지금 공원", "점심집", "저녁집", "지금 전망대");
+        assertThat(names(saved.getDays().get(1))).containsExactly("지금 박물관", "둘째 날 장소", "저녁집");
+        assertTimesFlow(saved.getDays().get(0));
+        assertTimesFlow(saved.getDays().get(1));
+        assertThat(saved.getChangeNote()).isEqualTo("DAY1 → DAY2 옮기기: 지금 박물관");
+    }
+
+    @Test
+    void 같은_날_안에서_옮기기는_순서_바꾸기() {
+        service.moveStop(USER_ID, TRIP_ID, 5L, 1, 0, null);
+        assertThat(names(savedItinerary().getDays().get(0))).containsExactly("지금 전망대", "지금 공원", "점심집", "지금 박물관", "저녁집");
+    }
+
+    @Test
+    void 하루에_하나_남은_장소는_다른_날로_옮길_수_없다() throws Exception {
+        service.moveStop(USER_ID, TRIP_ID, 6L, 1, 0, null);   // DAY2 의 첫 항목을 DAY1 로
+        Itinerary moved = savedItinerary();
+        long id = 100;
+        for (ItineraryDay day : moved.getDays()) for (ItineraryStop stop : day.getStops()) setId(stop, id++);
+        use(moved);
+        Long last = moved.getDays().get(1).getStops().get(0).getId();
+
+        assertThatThrownBy(() -> service.moveStop(USER_ID, TRIP_ID, last, 1, 0, null))
+                .hasMessageContaining("하나는 있어야");
+        assertThatThrownBy(() -> service.moveStop(USER_ID, TRIP_ID, 100L, 2, 9, null))
+                .hasMessageContaining("자리가 올바르지");
     }
 }

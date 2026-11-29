@@ -136,6 +136,34 @@ public class ItineraryController {
         return koreanNames.fill(stopEditService.chooseTransit(userId, tripId, stopId, request.key()));
     }
 
+    /**
+     * 장소 찾기(GET /api/trips/{tripId}/places/search)·링크(POST …/places/from-link)에서 고른 곳을 그날 넣기 (11-29).
+     * 관광지·식당·카페·Google 장소 모두. 새 버전(EDITED)
+     */
+    @PostMapping("/days/{dayNumber}/places")
+    public ItineraryResponseDto addPlace(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,
+                                         @PathVariable int dayNumber,
+                                         @Valid @RequestBody com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto request) {
+        return koreanNames.fill(stopEditService.addPlace(userId, tripId, dayNumber, request));
+    }
+
+    /** 항목을 장소 찾기·링크에서 고른 곳으로 바꾸기 (역할·자리 그대로, 카페 바꾸기 포함). 새 버전 */
+    @PostMapping("/stops/{stopId}/replace-place")
+    public ItineraryResponseDto replacePlace(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,
+                                             @PathVariable Long stopId,
+                                             @Valid @RequestBody com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto request) {
+        return koreanNames.fill(stopEditService.replacePlace(userId, tripId, stopId, request));
+    }
+
+    /** 항목을 다른 날(또는 같은 날 다른 자리)로 옮기기. 두 날 시각을 다시 계산해 새 버전 */
+    @PostMapping("/stops/{stopId}/move")
+    public ItineraryResponseDto moveStop(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,
+                                         @PathVariable Long stopId,
+                                         @Valid @RequestBody com.example.japantravelplanner.itinerary.dto.MoveStopRequestDto request) {
+        return koreanNames.fill(stopEditService.moveStop(userId, tripId, stopId, request.dayNumber(), request.position(),
+                request.version()));
+    }
+
     /** 항목 하나(관광지·점심·저녁) 삭제. 새 버전(EDITED)으로 저장하고 전체 일정을 돌려준다 */
     @DeleteMapping("/stops/{stopId}")
     public ItineraryResponseDto deleteStop(@AuthenticationPrincipal Long userId,

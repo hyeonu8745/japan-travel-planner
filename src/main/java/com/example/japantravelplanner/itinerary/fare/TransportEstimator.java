@@ -123,8 +123,7 @@ public final class TransportEstimator {
     static Integer returnDistance(ItineraryDay day, double endLat, double endLng, double walkLimitMeters, double transitDetour) {
         if (day.getStops().isEmpty()) return null;
         ItineraryStop last = day.getStops().stream().max(Comparator.comparingInt(ItineraryStop::getStopOrder)).orElseThrow();
-        Point at = last.getAttraction() != null ? last.getAttraction().getLocation()
-                : last.getRestaurant() != null ? last.getRestaurant().getLocation() : null;
+        Point at = last.placeLocation();
         if (at == null) return null;
         double straight = GeoUtils.distanceMeters(at.getY(), at.getX(), endLat, endLng);
         return straight <= walkLimitMeters ? null : (int) Math.round(straight * transitDetour);

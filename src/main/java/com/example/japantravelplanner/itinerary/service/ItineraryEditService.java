@@ -552,12 +552,18 @@ public class ItineraryEditService {
     // ===================== 불러오기·검사 =====================
 
     /** 최신 버전의 식당 항목을 찾아 바꾸기에 필요한 것을 모은다 (관광지·카페 항목이면 400) */
+    /** 링크로 넣은 장소는 후보 교체 대신 장소 바꾸기로 (11-29) */
+    static final String GOOGLE_PLACE_MESSAGE = "구글 지도 링크로 넣은 장소예요. 검색이나 링크로 다른 장소를 골라 바꿔 주세요.";
+
     private Target load(Long userId, Long tripId, Long stopId) {
         Trip trip = TripAccess.owned(tripRepository, userId, tripId);
         ItineraryVersions.LatestStop found = versions.latestStop(tripId, stopId);
         Itinerary latest = found.latest();
         ItineraryDay day = found.day();
         ItineraryStop stop = found.stop();
+        if (stop.isGooglePlace()) {
+            throw new BadRequestException(GOOGLE_PLACE_MESSAGE);
+        }
         if (stop.getType() == StopType.ATTRACTION) {
             throw new BadRequestException("식당(점심·저녁) 항목만 바꿀 수 있어요.");
         }

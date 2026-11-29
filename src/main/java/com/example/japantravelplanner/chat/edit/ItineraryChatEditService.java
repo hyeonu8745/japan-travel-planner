@@ -497,6 +497,10 @@ public class ItineraryChatEditService {
     /** 일정 항목 → AI 에 보여 줄 참조(D1-2 등)와 이름·종류 */
     private StopRef toRef(int dayNumber, int index, ItineraryStop stop) {
         String ref = "D" + dayNumber + "-" + (index + 1);
+        if (stop.isGooglePlace()) {
+            return new StopRef(ref, stop.getId(), dayNumber, index, stop.getType(),
+                    display(stop.getPlaceNameKo(), stop.getPlaceName()), stop.getPlaceCategory() == null ? "" : stop.getPlaceCategory());
+        }
         if (stop.getType() == StopType.ATTRACTION) {
             var a = stop.getAttraction();
             return new StopRef(ref, stop.getId(), dayNumber, index, stop.getType(), display(a.getNameKo(), a.getName()),

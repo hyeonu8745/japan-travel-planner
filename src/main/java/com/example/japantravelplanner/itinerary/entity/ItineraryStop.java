@@ -16,8 +16,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 하루 안의 항목 하나 (관광지, 점심, 저녁).
+ * 하루 안의 항목 하나 (관광지, 점심, 저녁, 카페).
  * 장소 정보는 복사하지 않고 관광지·식당 테이블을 참조한다. 종류에 따라 둘 중 하나만 채워진다.
+ * 우리 데이터에 없는 곳을 구글 지도 링크로 넣으면(11-29) 둘 다 비우고 Google 장소 칸(placeId·표시 이름·좌표)을 채운다.
  */
 @Entity
 @Table(name = "itinerary_stops",
@@ -102,13 +103,39 @@ public class ItineraryStop {
     @Column(name = "transit_choice", length = 500)
     private String transitChoice;
 
+    /**
+     * 구글 지도 링크로 넣은 장소 (11-29, 7·8단계). Google 약관: 장소 id 는 계속 저장해도 되고, 이름은 사용자가 넣은 표시 이름,
+     * 좌표는 30일까지만 저장 가능 → placeCachedAt 으로 날짜를 남기고 30일이 지나면 다시 받는다.
+     */
+    @Column(name = "place_id", length = 300)
+    private String placeId;
+
+    @Column(name = "place_name", length = 200)
+    private String placeName;
+
+    @Column(name = "place_name_ko", length = 200)
+    private String placeNameKo;
+
+    @Column(name = "place_category", length = 60)
+    private String placeCategory;
+
+    @Column(name = "place_lat")
+    private Double placeLat;
+
+    @Column(name = "place_lng")
+    private Double placeLng;
+
+    @Column(name = "place_cached_at")
+    private java.time.LocalDate placeCachedAt;
+
     /** 빌더로만 만든다 (모든 칸) */
     @Builder
     private ItineraryStop(int stopOrder, StopType type, Attraction attraction, Restaurant restaurant,
                           LocalTime arrivalTime, LocalTime departureTime, int stayMinutes, int waitMinutes,
                           LegMode travelMode, int travelMinutes, int travelDistanceMeters, boolean travelEstimated,
                           boolean budgetRelaxed, boolean genreRepeated, List<Long> alternativeRestaurantIds,
-                          String transitChoice) {
+                          String transitChoice, String placeId, String placeName, String placeNameKo,
+                          String placeCategory, Double placeLat, Double placeLng, java.time.LocalDate placeCachedAt) {
         this.stopOrder = stopOrder;
         this.type = type;
         this.attraction = attraction;
@@ -126,6 +153,43 @@ public class ItineraryStop {
         this.alternativeRestaurantIds = alternativeRestaurantIds == null
                 ? new ArrayList<>() : new ArrayList<>(alternativeRestaurantIds);
         this.transitChoice = transitChoice;
+        this.placeId = placeId;
+        this.placeName = placeName;
+        this.placeNameKo = placeNameKo;
+        this.placeCategory = placeCategory;
+        this.placeLat = placeLat;
+        this.placeLng = placeLng;
+        this.placeCachedAt = placeCachedAt;
+    }
+
+    /** 구글 지도 링크로 넣은 장소인지 (우리 데이터 관광지·식당이 없다) */
+    public boolean isGooglePlace() {
+        return attraction == null && restaurant == null && placeId != null;
+    }
+
+    /** 장소 이름 (관광지·식당·Google 장소) */
+    public String placeDisplayName() {
+        if (attraction != null) return attraction.getName();
+        if (restaurant != null) return restaurant.getName();
+        return placeName;
+    }
+
+    /** 한국어 이름 (없으면 null) */
+    public String placeDisplayNameKo() {
+        if (attraction != null) return attraction.getNameKo();
+        if (restaurant != null) return restaurant.getNameKo();
+        return placeNameKo;
+    }
+
+    private static final org.locationtech.jts.geom.GeometryFactory GF =
+            new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+
+    /** 장소 좌표 (없으면 null) */
+    public org.locationtech.jts.geom.Point placeLocation() {
+        if (attraction != null) return attraction.getLocation();
+        if (restaurant != null) return restaurant.getLocation();
+        if (placeLat == null || placeLng == null) return null;
+        return GF.createPoint(new org.locationtech.jts.geom.Coordinate(placeLng, placeLat));
     }
 
     /**

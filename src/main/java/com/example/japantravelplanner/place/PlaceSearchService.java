@@ -97,7 +97,7 @@ public class PlaceSearchService {
     }
 
     /** 여행 권역의 도시 (예전 여행은 기준 도시) */
-    static List<String> cities(Trip trip) {
+    public static List<String> cities(Trip trip) {
         List<City> inRegion = trip.getRegion() == null ? List.of() : City.inRegion(trip.getRegion());
         if (inRegion.isEmpty()) return List.of((trip.getBaseCity() == null ? City.TOKYO : trip.getBaseCity()).name());
         return inRegion.stream().map(City::name).toList();

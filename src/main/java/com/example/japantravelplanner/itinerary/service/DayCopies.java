@@ -66,7 +66,14 @@ public final class DayCopies {
                 .budgetRelaxed(s.isBudgetRelaxed())
                 .genreRepeated(s.isGenreRepeated())
                 .alternativeRestaurantIds(s.getAlternativeRestaurantIds())
-                .transitChoice(s.getTransitChoice());
+                .transitChoice(s.getTransitChoice())
+                .placeId(s.getPlaceId())
+                .placeName(s.getPlaceName())
+                .placeNameKo(s.getPlaceNameKo())
+                .placeCategory(s.getPlaceCategory())
+                .placeLat(s.getPlaceLat())
+                .placeLng(s.getPlaceLng())
+                .placeCachedAt(s.getPlaceCachedAt());
     }
 
     /** 다시 계산한 시각·이동을 채운다 */
@@ -91,10 +98,18 @@ public final class DayCopies {
      */
     public static Map<Object, Boolean> genreRepeatedFlags(Itinerary itinerary, ItineraryDay editedDay,
                                                           List<?> editedKeys, Function<Object, Restaurant> restaurantOf) {
+        Map<ItineraryDay, List<?>> edited = new IdentityHashMap<>();
+        if (editedDay != null) edited.put(editedDay, editedKeys);
+        return genreRepeatedFlags(itinerary, edited, restaurantOf);
+    }
+
+    /** 바뀐 날이 여러 개일 때 (항목을 다른 날로 옮기기, 11-29) */
+    public static Map<Object, Boolean> genreRepeatedFlags(Itinerary itinerary, Map<ItineraryDay, List<?>> edited,
+                                                          Function<Object, Restaurant> restaurantOf) {
         Map<Object, Boolean> flags = new IdentityHashMap<>();
         Set<String> previous = Set.of();
         for (ItineraryDay day : itinerary.getDays()) {
-            List<?> keys = day == editedDay ? editedKeys : day.getStops();
+            List<?> keys = edited.containsKey(day) ? edited.get(day) : day.getStops();
             for (Object key : keys) {
                 Restaurant r = restaurantOf.apply(key);
                 if (r == null) {

@@ -124,6 +124,231 @@ public class ItineraryStopEditService {
         versions.useTransit(transitGuide.lookup());
     }
 
+    /** 링크로 찾은 Google 장소 (넣을 때 서버가 확인한 값을 쓴다, 11-29) */
+    private com.example.japantravelplanner.place.LinkPlaceCache linkPlaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLinkPlaces(com.example.japantravelplanner.place.LinkPlaceCache linkPlaces) {
+        this.linkPlaces = linkPlaces;
+    }
+
+    // ===================== 장소 넣기·바꾸기·옮기기 (11-29, 7·8단계 공통) =====================
+
+    /** 장소 찾기·링크에서 고른 곳(관광지·식당·카페·Google 장소)을 그날 position 자리에 넣는다 */
+    public ItineraryResponseDto addPlace(Long userId, Long tripId, int dayNumber,
+                                         com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto request) {
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryVersions.checkVersion(latest, request.version());
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            int position = request.position() == null ? day.getStops().size() : request.position();
+            checkPosition(day, position);
+            Context ctx = context(trip, latest, day);
+            Picked picked = pick(userId, ctx, request, null);
+            List<Slot> slots = inserted(day.getStops().stream().map(Slot::of).toList(), position, picked.slot());
+            String note = "DAY" + dayNumber + " " + kindLabel(picked.slot().type()) + " 추가: " + picked.slot().name();
+            ItineraryResponseDto response = saveEdited(ctx, slots, note, w -> true, picked.slot().name(), picked.warnings());
+            log.info("[Itinerary] 장소 추가 tripId={} 새 버전 {} DAY{} {}번째 {} ({})", tripId, response.version(),
+                    dayNumber, position + 1, picked.slot().name(), request.source());
+            return response;
+        });
+    }
+
+    /** 항목을 장소 찾기·링크에서 고른 곳으로 바꾼다 (역할·자리는 그대로) */
+    public ItineraryResponseDto replacePlace(Long userId, Long tripId, Long stopId,
+                                             com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto request) {
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            ItineraryVersions.LatestStop found = versions.latestStop(tripId, stopId);
+            ItineraryVersions.checkVersion(found.latest(), request.version());
+            ItineraryDay day = found.day();
+            ItineraryStop stop = found.stop();
+            Context ctx = context(trip, found.latest(), day);
+            Picked picked = pick(userId, ctx, request, stop);
+            List<Slot> slots = day.getStops().stream().map(s -> s == stop ? picked.slot() : Slot.of(s)).toList();
+            if (stop.getRestaurant() != null) trip.excludeRestaurant(stop.getRestaurant().getId());   // 바꾼 식당은 다시 추천하지 않는다
+            String note = "DAY" + day.getDayNumber() + " " + kindLabel(stop.getType()) + ": " + stop.placeDisplayName()
+                    + " → " + picked.slot().name();
+            Predicate<String> keep = w -> !w.startsWith(stop.placeDisplayName() + "은(는)")
+                    && !(stop.getPlaceNameKo() != null && w.startsWith(stop.getPlaceNameKo() + "은(는)"));
+            ItineraryResponseDto response = saveEdited(ctx, slots, note, keep, picked.slot().name(), picked.warnings());
+            log.info("[Itinerary] 장소 바꾸기 tripId={} 새 버전 {} {}", tripId, response.version(), note);
+            return response;
+        });
+    }
+
+    /** 항목을 다른 날(또는 같은 날 다른 자리)로 옮긴다. 두 날 모두 시각을 다시 계산한다 */
+    public ItineraryResponseDto moveStop(Long userId, Long tripId, Long stopId, int dayNumber, int position, Integer version) {
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            ItineraryVersions.LatestStop found = versions.latestStop(tripId, stopId);
+            Itinerary latest = found.latest();
+            ItineraryVersions.checkVersion(latest, version);
+            ItineraryDay from = found.day();
+            ItineraryStop stop = found.stop();
+            ItineraryDay to = ItineraryVersions.dayOf(latest, dayNumber);
+            Slot moving = Slot.of(stop);
+
+            List<Slot> fromSlots = from.getStops().stream().filter(s -> s != stop).map(Slot::of).collect(Collectors.toCollection(ArrayList::new));
+            if (from == to) {
+                if (position > fromSlots.size()) throw new BadRequestException("옮길 자리가 올바르지 않습니다.");
+                fromSlots.add(position, moving);
+                Context ctx = context(trip, latest, from);
+                String note = "DAY" + from.getDayNumber() + " 순서 변경: " + moving.name();
+                return saveEdited(ctx, fromSlots, note, w -> true, null);
+            }
+            if (fromSlots.isEmpty()) {
+                throw new BadRequestException("하루에 일정이 하나는 있어야 해요. 다른 장소를 먼저 넣은 뒤 옮겨 주세요.");
+            }
+            if (position > to.getStops().size()) throw new BadRequestException("옮길 자리가 올바르지 않습니다.");
+            List<Slot> toSlots = inserted(to.getStops().stream().map(Slot::of).toList(), position, moving);
+
+            Context fromCtx = context(trip, latest, from);
+            Context toCtx = context(trip, latest, to);
+            List<String> warnings = closedWarnings(moving, to.getDate());
+            String name = moving.name();
+            Map<ItineraryDay, DayEdit> edits = new java.util.LinkedHashMap<>();
+            edits.put(from, new DayEdit(fromCtx, fromSlots,
+                    w -> !w.startsWith(name + "은(는)"), null, List.of()));
+            edits.put(to, new DayEdit(toCtx, toSlots, w -> true, name, warnings));
+            String note = "DAY" + from.getDayNumber() + " → DAY" + to.getDayNumber() + " 옮기기: " + name;
+            ItineraryResponseDto response = saveEditedDays(fromCtx, edits, note);
+            log.info("[Itinerary] 옮기기 tripId={} 새 버전 {} {}", tripId, response.version(), note);
+            return response;
+        });
+    }
+
+    /** 고른 장소 → 자리와 그날 안내 */
+    private record Picked(Slot slot, List<String> warnings) {
+    }
+
+    /**
+     * 요청 → 자리. 우리 데이터는 여행 권역·민감 장소·폐업·이미 넣은 곳을 검사하고, Google 장소는 링크로 찾을 때 검사한 결과를 쓴다.
+     * @param replacing 바꾸는 항목 (넣기면 null). 역할(관광지·끼니·카페)이 같아야 한다
+     */
+    private Picked pick(Long userId, Context ctx, com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto r,
+                        ItineraryStop replacing) {
+        String source = r.source().toUpperCase(java.util.Locale.ROOT);
+        String kind = r.kind().toUpperCase(java.util.Locale.ROOT);
+        StopType type = replacing != null ? replacing.getType() : roleOf(kind, r.stopType());
+        checkRole(type, kind);
+        List<String> warnings = new ArrayList<>();
+        Slot slot;
+        if (source.equals(com.example.japantravelplanner.place.PlaceItem.OUR_DATA)) {
+            if (r.id() == null) throw new BadRequestException("장소를 골라주세요.");
+            if (kind.equals(com.example.japantravelplanner.place.PlaceItem.ATTRACTION)) {
+                Attraction a = attractionRepository.findById(r.id()).orElseThrow(() -> new BadRequestException("없는 관광지예요."));
+                checkOurPlace(ctx, a.getName(), a.getCity() == null ? null : a.getCity().name(), a.getGoogleMatchStatus() != null && "CLOSED".equals(a.getGoogleMatchStatus().name()));
+                boolean used = ctx.latest().getDays().stream().flatMap(d -> d.getStops().stream())
+                        .anyMatch(s -> s != replacing && s.getAttraction() != null && Objects.equals(s.getAttraction().getId(), a.getId()));
+                if (used) throw new BadRequestException("이미 일정에 있는 관광지예요.");
+                slot = Slot.attraction(a, r.stayMinutes() != null ? r.stayMinutes() : stayOf(a, ctx.trip()));
+            } else {
+                Restaurant rest = restaurantRepository.findById(r.id()).orElseThrow(() -> new BadRequestException("없는 식당이에요."));
+                checkOurPlace(ctx, rest.getName(), rest.getCity() == null ? null : rest.getCity().name(), rest.isExcludedByGoogleMatch());
+                if (replacing != null && replacing.getRestaurant() != null && Objects.equals(replacing.getRestaurant().getId(), rest.getId())) {
+                    throw new BadRequestException("이미 이 식당으로 정해져 있어요.");
+                }
+                slot = Slot.restaurant(type, rest, r.stayMinutes() != null ? r.stayMinutes() : mealStay(type));
+            }
+        } else if (source.equals(com.example.japantravelplanner.place.PlaceItem.GOOGLE)) {
+            var found = r.placeId() == null || linkPlaces == null ? java.util.Optional.<com.example.japantravelplanner.place.PlaceLinkService.LinkPlace>empty()
+                    : linkPlaces.get(userId, r.placeId());
+            var link = found.orElseThrow(() -> new BadRequestException("링크 확인 시간이 지났어요. 구글 지도 링크를 다시 붙여 주세요."));
+            if (!link.check().allowed()) throw new BadRequestException(String.join(" ", link.check().blocks()));
+            warnings.addAll(link.check().warnings().stream().map(w -> link.place().name() + ": " + w).toList());
+            var p = link.place();
+            GooglePlace place = new GooglePlace(p.placeId(), p.name(), p.nameKo(), p.category(), p.lat(), p.lng(),
+                    java.time.LocalDate.now());
+            int stay = r.stayMinutes() != null ? r.stayMinutes()
+                    : type == StopType.ATTRACTION ? (int) Math.round(60 * ctx.trip().getTravelPace().getStayMultiplier()) : mealStay(type);
+            slot = Slot.google(type, place, stay);
+        } else {
+            throw new BadRequestException("장소 출처가 올바르지 않아요.");
+        }
+        warnings.addAll(closedWarnings(slot, ctx.day().getDate()));
+        return new Picked(slot, warnings);
+    }
+
+    /** 우리 데이터 장소: 여행 권역 도시·민감 장소·폐업 */
+    private static void checkOurPlace(Context ctx, String name, String city, boolean closed) {
+        if (com.example.japantravelplanner.attraction.policy.SensitivePlaces.isExcluded(name)) {
+            throw new BadRequestException("추천하지 않는 장소라 일정에 넣을 수 없어요.");
+        }
+        if (closed) throw new BadRequestException("폐업했거나 찾을 수 없는 곳이에요.");
+        if (city == null || !com.example.japantravelplanner.place.PlaceSearchService.cities(ctx.trip()).contains(city)) {
+            throw new BadRequestException("여행 권역 밖의 장소예요.");
+        }
+    }
+
+    /** 그날 휴관·정기 휴일·예약 안내 (넣은 곳만) */
+    private static List<String> closedWarnings(Slot slot, java.time.LocalDate date) {
+        List<String> warnings = new ArrayList<>();
+        if (slot.attraction() != null) {
+            Attraction a = slot.attraction();
+            String name = a.getNameKo() != null && !a.getNameKo().isBlank() ? a.getNameKo() : a.getName();
+            if (com.example.japantravelplanner.itinerary.candidate.SeasonalClosures.closedOn(a, date)) {
+                warnings.add(name + "은(는) 이 날 휴관일이에요. 다른 날로 옮기는 걸 추천해요.");
+            }
+            var info = com.example.japantravelplanner.attraction.info.VisitInfo.of(a);
+            if (info != null && com.example.japantravelplanner.attraction.info.VisitInfo.REQUIRED.equals(info.reservationLevel())) {
+                warnings.add(name + "은(는) 예약이 필요해요: " + info.reservation());
+            }
+        }
+        if (slot.restaurant() != null && com.example.japantravelplanner.itinerary.meal.RegularHoliday
+                .isClosedOn(slot.restaurant().getHoliday(), date)) {
+            Restaurant rest = slot.restaurant();
+            String name = rest.getNameKo() != null && !rest.getNameKo().isBlank() ? rest.getNameKo() : rest.getName();
+            warnings.add(name + "은(는) 이 날이 정기 휴일이에요. 영업하는지 확인해주세요.");
+        }
+        return warnings;
+    }
+
+    /** 고른 종류 → 일정에서의 역할 (식당은 점심·저녁을 정해야 한다) */
+    static StopType roleOf(String kind, String stopType) {
+        if (stopType != null && !stopType.isBlank()) {
+            try {
+                return StopType.valueOf(stopType.toUpperCase(java.util.Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException("역할이 올바르지 않아요 (ATTRACTION·LUNCH·DINNER·CAFE).");
+            }
+        }
+        return switch (kind) {
+            case "ATTRACTION" -> StopType.ATTRACTION;
+            case "CAFE" -> StopType.CAFE;
+            default -> throw new BadRequestException("식당은 점심인지 저녁인지 정해주세요.");
+        };
+    }
+
+    /** 관광지 자리에는 관광지, 끼니·카페 자리에는 식당·카페 */
+    static void checkRole(StopType type, String kind) {
+        boolean attractionKind = kind.equals("ATTRACTION");
+        if ((type == StopType.ATTRACTION) != attractionKind) {
+            throw new BadRequestException(type == StopType.ATTRACTION
+                    ? "관광지 자리에는 관광지를 넣어주세요." : "식당·카페 자리에는 식당이나 카페를 넣어주세요.");
+        }
+    }
+
+    /** 끼니·카페 기본 머무는 시간 */
+    static int mealStay(StopType type) {
+        return switch (type) {
+            case LUNCH -> 60;
+            case DINNER -> 90;
+            case CAFE -> 40;
+            default -> 60;
+        };
+    }
+
+    private static String kindLabel(StopType type) {
+        return switch (type) {
+            case ATTRACTION -> "관광지";
+            case LUNCH -> "점심";
+            case DINNER -> "저녁";
+            case CAFE -> "카페";
+        };
+    }
+
     // ===================== 대중교통 경로 고르기 =====================
 
     /**
@@ -361,29 +586,51 @@ public class ItineraryStopEditService {
      */
     private ItineraryResponseDto saveEdited(Context ctx, List<Slot> slots, String note,
                                             Predicate<String> keepWarning, String addedName) {
-        ItineraryDay day = ctx.day();
-        Retimed retimed = retime(ctx, slots);
+        return saveEdited(ctx, slots, note, keepWarning, addedName, List.of());
+    }
 
-        List<String> warnings = day.getWarnings().stream()
-                .filter(w -> !DayCopies.isTimeWarning(w) && keepWarning.test(w))
-                .collect(Collectors.toCollection(ArrayList::new));
-        warnings.addAll(retimed.warnings());
-        List<DroppedPlace> dropped = day.getDropped().stream()
-                .filter(d -> addedName == null || !Objects.equals(d.getName(), addedName))
-                .collect(Collectors.toCollection(ArrayList::new));
+    /** @param extraWarnings 그날 안내에 더할 것 (넣은 곳의 휴무·예약·먼 곳, 11-29) */
+    private ItineraryResponseDto saveEdited(Context ctx, List<Slot> slots, String note,
+                                            Predicate<String> keepWarning, String addedName, List<String> extraWarnings) {
+        Map<ItineraryDay, DayEdit> edits = new java.util.LinkedHashMap<>();
+        edits.put(ctx.day(), new DayEdit(ctx, slots, keepWarning, addedName, extraWarnings));
+        return saveEditedDays(ctx, edits, note);
+    }
 
-        Map<Object, Boolean> repeated = DayCopies.genreRepeatedFlags(ctx.latest(), day, slots,
+    /** 바뀐 날 하나 (옮기기는 두 날) */
+    private record DayEdit(Context ctx, List<Slot> slots, Predicate<String> keepWarning, String addedName,
+                           List<String> extraWarnings) {
+    }
+
+    /** 바뀐 날들을 각각 slots 순서대로 다시 계산하고, 나머지 날은 그대로 복사해서 새 버전으로 저장한다 */
+    private ItineraryResponseDto saveEditedDays(Context base, Map<ItineraryDay, DayEdit> edits, String note) {
+        // "같은 음식" 표시는 바뀐 날 모두를 반영해서 한 번에 (같은 IdentityHashMap 열쇠: 자리)
+        Map<ItineraryDay, List<?>> editedKeys = new java.util.IdentityHashMap<>();
+        edits.forEach((day, edit) -> editedKeys.put(day, edit.slots()));
+        Map<Object, Boolean> repeated = DayCopies.genreRepeatedFlags(base.latest(), editedKeys,
                 key -> key instanceof Slot slot ? slot.restaurant() : ((ItineraryStop) key).getRestaurant());
-
-        Itinerary latest = ctx.latest();
-        Itinerary next = ItineraryVersions.next(ctx.trip(), latest, ItinerarySource.EDITED, note);
+        Itinerary latest = base.latest();
+        Itinerary next = ItineraryVersions.next(base.trip(), latest, ItinerarySource.EDITED, note);
         for (ItineraryDay d : latest.getDays()) {
-            next.addDay(d == day ? editedDay(day, slots, retimed, warnings, dropped, repeated)
-                    : DayCopies.copyDay(d, repeated));
+            DayEdit edit = edits.get(d);
+            if (edit == null) {
+                next.addDay(DayCopies.copyDay(d, repeated));
+                continue;
+            }
+            Retimed retimed = retime(edit.ctx(), edit.slots());
+            List<String> warnings = d.getWarnings().stream()
+                    .filter(w -> !DayCopies.isTimeWarning(w) && edit.keepWarning().test(w))
+                    .collect(Collectors.toCollection(ArrayList::new));
+            warnings.addAll(retimed.warnings());
+            edit.extraWarnings().stream().filter(w -> !warnings.contains(w)).forEach(warnings::add);
+            List<DroppedPlace> dropped = d.getDropped().stream()
+                    .filter(x -> edit.addedName() == null || !Objects.equals(x.getName(), edit.addedName()))
+                    .collect(Collectors.toCollection(ArrayList::new));
+            next.addDay(editedDay(d, edit.slots(), retimed, warnings, dropped, repeated));
         }
 
         versions.save(next);
-        ctx.trip().markEdited();
+        base.trip().markEdited();
         return versions.toResponse(next);
     }
 
@@ -403,6 +650,14 @@ public class ItineraryStopEditService {
                     .budgetRelaxed(source != null && source.isBudgetRelaxed())
                     .genreRepeated(repeated.getOrDefault(slot, false))
                     .alternativeRestaurantIds(source == null ? new ArrayList<>() : source.getAlternativeRestaurantIds())
+                    .transitChoice(source == null ? null : source.getTransitChoice())
+                    .placeId(slot.google() == null ? null : slot.google().placeId())
+                    .placeName(slot.google() == null ? null : slot.google().name())
+                    .placeNameKo(slot.google() == null ? null : slot.google().nameKo())
+                    .placeCategory(slot.google() == null ? null : slot.google().category())
+                    .placeLat(slot.google() == null ? null : slot.google().lat())
+                    .placeLng(slot.google() == null ? null : slot.google().lng())
+                    .placeCachedAt(slot.google() == null ? null : slot.google().cachedAt())
                     .build());
         }
         return copy;
@@ -451,7 +706,7 @@ public class ItineraryStopEditService {
 
     /** 항목의 장소 이름 */
     private static String nameOf(ItineraryStop stop) {
-        return stop.getType() == StopType.ATTRACTION ? stop.getAttraction().getName() : stop.getRestaurant().getName();
+        return stop.placeDisplayName();
     }
 
     /** 관광지 체류 시간 (종류별 기본 × 여행 속도 배율) */
@@ -467,6 +722,7 @@ public class ItineraryStopEditService {
 
     /** 자리의 위치 (관광지 또는 식당) */
     private static TravelPoint pointOf(Slot slot) {
+        if (slot.google() != null) return new TravelPoint(slot.name(), slot.google().lat(), slot.google().lng());
         Point p = slot.attraction() != null ? slot.attraction().getLocation() : slot.restaurant().getLocation();
         return TravelPoint.of(slot.name(), p);
     }
@@ -481,22 +737,48 @@ public class ItineraryStopEditService {
      * 새로 만들 하루의 한 자리. 기존 항목이면 source에 원래 항목(예산 초과·대안 식당을 이어받는다), 새로 넣은 관광지면 null.
      * "같은 음식" 표시를 자리마다 따로 기억하려고 IdentityHashMap의 열쇠로 쓴다 (record의 equals와 상관없이 자리 자체로 구분).
      */
-    private record Slot(StopType type, Attraction attraction, Restaurant restaurant, int stayMinutes,
+    private record Slot(StopType type, Attraction attraction, Restaurant restaurant, GooglePlace google, int stayMinutes,
                         ItineraryStop source) {
 
         /** 기존 항목 → 자리 */
         static Slot of(ItineraryStop stop) {
-            return new Slot(stop.getType(), stop.getAttraction(), stop.getRestaurant(), stop.getStayMinutes(), stop);
+            GooglePlace google = stop.isGooglePlace()
+                    ? new GooglePlace(stop.getPlaceId(), stop.getPlaceName(), stop.getPlaceNameKo(), stop.getPlaceCategory(),
+                    stop.getPlaceLat(), stop.getPlaceLng(), stop.getPlaceCachedAt())
+                    : null;
+            return new Slot(stop.getType(), stop.getAttraction(), stop.getRestaurant(), google, stop.getStayMinutes(), stop);
         }
 
         /** 새로 넣을 관광지 → 자리 */
         static Slot attraction(Attraction attraction, int stayMinutes) {
-            return new Slot(StopType.ATTRACTION, attraction, null, stayMinutes, null);
+            return new Slot(StopType.ATTRACTION, attraction, null, null, stayMinutes, null);
         }
 
-        /** 장소 이름 (관광지 또는 식당) */
-        String name() {
-            return attraction != null ? attraction.getName() : restaurant.getName();
+        /** 새로 넣을 식당·카페 → 자리 (11-29) */
+        static Slot restaurant(StopType type, Restaurant restaurant, int stayMinutes) {
+            return new Slot(type, null, restaurant, null, stayMinutes, null);
         }
+
+        /** 링크로 찾은 Google 장소 → 자리 (11-29) */
+        static Slot google(StopType type, GooglePlace place, int stayMinutes) {
+            return new Slot(type, null, null, place, stayMinutes, null);
+        }
+
+        /** 같은 장소를 다른 자리·역할로 (옮기기) */
+        Slot keep() {
+            return this;
+        }
+
+        /** 장소 이름 (관광지, 식당, Google 장소) */
+        String name() {
+            if (attraction != null) return attraction.getName();
+            if (restaurant != null) return restaurant.getName();
+            return google.name();
+        }
+    }
+
+    /** 링크로 넣은 Google 장소 (항목에 저장하는 값) */
+    private record GooglePlace(String placeId, String name, String nameKo, String category, Double lat, Double lng,
+                               java.time.LocalDate cachedAt) {
     }
 }

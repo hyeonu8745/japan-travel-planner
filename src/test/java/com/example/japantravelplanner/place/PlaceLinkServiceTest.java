@@ -32,7 +32,7 @@ class PlaceLinkServiceTest {
     private final GooglePlacesClient places = mock(GooglePlacesClient.class);
     private final KoreanNameTranslator translator = mock(KoreanNameTranslator.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-29T03:00:00Z"), ZoneId.of("Asia/Seoul"));
-    private final PlaceLinkService service = new PlaceLinkService(resolver, search, places, translator, new LinkQuota(2, clock));
+    private final PlaceLinkService service = new PlaceLinkService(resolver, search, places, translator, new LinkQuota(2, clock), new LinkPlaceCache(clock));
     private final Trip kyoto = Trip.builder().region(Region.KANSAI).baseCity(City.KYOTO).build();
 
     private static PlaceItem ours(String name, double lat, double lng) {
