@@ -21,6 +21,21 @@ public class FoodFilterResolver {
 
     private final FoodDictionary dictionary;
 
+    /**
+     * 여행 하나의 음식 조건 (11-29): 대화 취향 + 알레르기 + 조건 화면 취향(좋아하는·피하는 음식 글, 유명 맛집·가성비·술·흡연석·한국어 메뉴)
+     */
+    public FoodFilter resolveFor(List<PreferenceConstraint> constraints, com.example.japantravelplanner.trip.entity.Trip trip) {
+        var taste = trip.tasteOrNone();
+        List<PreferenceConstraint> all = new java.util.ArrayList<>(constraints == null ? List.of() : constraints);
+        if (taste.getFoodLikes() != null) {
+            all.add(new PreferenceConstraint(ConstraintCategory.FOOD_PREFER, taste.getFoodLikes()));
+        }
+        if (taste.getFoodAvoids() != null) {
+            all.add(new PreferenceConstraint(ConstraintCategory.FOOD_AVOID, taste.getFoodAvoids()));
+        }
+        return resolve(all, trip.getAllergies()).withTaste(FoodTaste.of(taste));
+    }
+
     /** 취향 조건(좋아함·피함·흡연) + 알레르기 → 음식 조건. 낱말은 음식 사전으로 장르로 바꾼다 */
     public FoodFilter resolve(List<PreferenceConstraint> constraints, String allergies) {
         Set<String> prefer = new LinkedHashSet<>();
@@ -45,4 +60,4 @@ public class FoodFilterResolver {
         boolean hasAllergies = allergies != null && !allergies.isBlank();
         return new FoodFilter(prefer, avoid, avoidSmoky, hasAllergies, AllergyWords.unfilterable(allergies));
     }
-}
+}

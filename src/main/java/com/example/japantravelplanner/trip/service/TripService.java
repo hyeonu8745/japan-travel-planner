@@ -54,6 +54,7 @@ public class TripService {
                 .mobilityConstraints(request.getMobilityConstraints())
                 .transportMode(request.getTransportMode())
                 .transitPreference(request.getTransitPreference())
+                .taste(request.getTaste() == null ? null : request.getTaste().toEntity())
                 .accommodationName(request.getAccommodationName())
                 .accommodationAddress(request.getAccommodationAddress())
                 .arrivalAirport(Airport.normalize(request.getArrivalAirport()))

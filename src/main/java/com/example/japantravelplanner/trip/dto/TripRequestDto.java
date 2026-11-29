@@ -54,6 +54,10 @@ public class TripRequestDto {
     @NotNull(message = "이동수단을 선택해주세요.")
     private TransportMode transportMode;
 
+    /** 취향 (선택, 11-29). 고칠 때 비우면(null) 그대로 */
+    @jakarta.validation.Valid
+    private TasteDto taste;
+
     /** 대중교통 경로 안내 우선 (선택, 11-29). 만들 때 비우면 ANY, 고칠 때 비우면 그대로 */
     private com.example.japantravelplanner.trip.entity.TransitPreference transitPreference;
 

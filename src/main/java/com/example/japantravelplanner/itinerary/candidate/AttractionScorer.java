@@ -53,7 +53,14 @@ public class AttractionScorer {
     /** 여행 기준 도시의 지역에 들어가는 관광지만 점수 매기기 (일정 생성·교체·추가 후보) */
     public List<ScoredAttraction> score(List<Attraction> attractions, Collection<Interest> interests,
                                         Collection<Wish> wishes, City city) {
-        return score(attractions, interests, wishes, zone -> zone.getCity() == city);
+        return score(attractions, interests, wishes, zone -> zone.getCity() == city, null);
+    }
+
+    /** 여행 취향까지 (11-29): 다녀온 곳은 빼고, 취향 점수(TasteScore)를 더한다 */
+    public List<ScoredAttraction> score(List<Attraction> attractions, Collection<Interest> interests,
+                                        Collection<Wish> wishes, City city,
+                                        com.example.japantravelplanner.trip.entity.TripTaste taste) {
+        return score(attractions, interests, wishes, zone -> zone.getCity() == city, taste);
     }
 
     /**
@@ -61,11 +68,13 @@ public class AttractionScorer {
      */
     public List<ScoredAttraction> score(List<Attraction> attractions, Collection<Interest> interests,
                                         Collection<Wish> wishes) {
-        return score(attractions, interests, wishes, zone -> true);
+        return score(attractions, interests, wishes, zone -> true, null);
     }
 
     private List<ScoredAttraction> score(List<Attraction> attractions, Collection<Interest> interests,
-                                         Collection<Wish> wishes, java.util.function.Predicate<TripZone> zoneFilter) {
+                                         Collection<Wish> wishes, java.util.function.Predicate<TripZone> zoneFilter,
+                                         com.example.japantravelplanner.trip.entity.TripTaste taste) {
+        Set<Long> visited = taste == null ? Set.of() : taste.visitedIds();
         double mean = attractions.stream()
                 .filter(a -> a.getRating() != null)
                 .mapToDouble(Attraction::getRating)
@@ -75,12 +84,13 @@ public class AttractionScorer {
         List<ScoredAttraction> result = new ArrayList<>();
         for (Attraction a : attractions) {
             if (!isCandidate(a)) continue;
+            if (a.getId() != null && visited.contains(a.getId())) continue;   // 다녀온 곳 (취향)
 
             double lat = a.getLocation().getY();
             double lng = a.getLocation().getX();
             zoneAssigner.assign(lat, lng).filter(zoneFilter).ifPresent(zone -> {
                 double score = baseScore(a, mean, props)
-                        + interestBonus(a, interests) + wishBonus(a, wishes);
+                        + interestBonus(a, interests) + wishBonus(a, wishes) + TasteScore.of(a, taste);
                 result.add(new ScoredAttraction(a, zone, score));
             });
         }

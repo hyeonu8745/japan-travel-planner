@@ -290,7 +290,7 @@ class ItineraryHistoryTest {
         MealBudgetCalculator budget = mock(MealBudgetCalculator.class);
         when(budget.calculate(anyInt(), anyInt(), anyInt(), anyDouble(), anyDouble())).thenReturn(new MealBudget(3100, 5700));
         FoodFilterResolver filters = mock(FoodFilterResolver.class);
-        when(filters.resolve(any(), any())).thenReturn(new FoodFilter(Set.of(), Set.of(), false));
+        when(filters.resolveFor(any(), any())).thenReturn(new FoodFilter(Set.of(), Set.of(), false));
         AccommodationLocator locator = mock(AccommodationLocator.class);
         when(locator.locate(trip)).thenReturn(GF.createPoint(new Coordinate(139.70, 35.69)));
         ItineraryEditService editService = new ItineraryEditService(tripRepository, mock(TripPreferenceRepository.class),

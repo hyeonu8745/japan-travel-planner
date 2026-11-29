@@ -73,6 +73,31 @@ public class PlaceSearchService {
         return result;
     }
 
+    /** 이 도시들의 꼭 가는 관광지 (취향 "다녀온 곳 빼기" 목록, 11-29). 도시 순서 → 인기 순 */
+    public List<PlaceItem> mustSee(List<City> cities) {
+        if (cities == null || cities.isEmpty()) return List.of();
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("cities", cities.stream().map(City::name).toList());
+        List<PlaceItem> found = jdbc.query(ATTRACTION_SELECT + """
+                 WHERE must_see = true AND city IN (:cities) AND location IS NOT NULL
+                  AND COALESCE(google_match_status, '') <> 'CLOSED'
+                ORDER BY popularity DESC NULLS LAST, review_cnt DESC NULLS LAST, id
+                """, p, this::attraction);
+        List<String> order = cities.stream().map(City::name).toList();
+        return found.stream()
+                .filter(r -> !SensitivePlaces.isExcluded(r.name()))
+                .sorted(java.util.Comparator.comparingInt((PlaceItem r) -> order.indexOf(r.city())))
+                .toList();
+    }
+
+    /** 관광지 id 로 (다녀온 곳 이름 보여 주기, 최대 50곳) */
+    public List<PlaceItem> attractionsByIds(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        List<Long> limited = ids.stream().distinct().limit(50).toList();
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("ids", limited);
+        List<PlaceItem> found = jdbc.query(ATTRACTION_SELECT + " WHERE id IN (:ids)", p, this::attraction);
+        return found.stream().sorted(java.util.Comparator.comparingInt((PlaceItem r) -> limited.indexOf(r.id()))).toList();
+    }
+
     /** Google 장소 id 로 우리 데이터 찾기 */
     public java.util.Optional<PlaceItem> byPlaceId(String placeId) {
         MapSqlParameterSource p = new MapSqlParameterSource().addValue("pid", placeId);

@@ -101,6 +101,10 @@ public class Trip {
     @Enumerated(EnumType.STRING)
     private TransportMode transportMode; // PUBLIC_TRANSIT, RENTAL_CAR
 
+    /** 여행 취향 (11-29, V12). 모두 비어 있으면 지금과 같은 기본값 */
+    @Embedded
+    private TripTaste taste;
+
     /** 대중교통 경로 안내 우선 (11-29). 비어 있으면 ANY */
     @Enumerated(EnumType.STRING)
     @Column(length = 10)
@@ -221,6 +225,11 @@ public class Trip {
     }
 
     /** 대중교통 경로 안내 우선 (없으면 ANY) */
+    /** 취향 (없으면 아무것도 고르지 않은 것) */
+    public TripTaste tasteOrNone() {
+        return taste == null ? TripTaste.none() : taste;
+    }
+
     public TransitPreference transitPreferenceOrAny() {
         return transitPreference == null ? TransitPreference.ANY : transitPreference;
     }

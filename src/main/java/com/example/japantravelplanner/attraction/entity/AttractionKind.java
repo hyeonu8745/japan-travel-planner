@@ -26,7 +26,9 @@ public enum AttractionKind {
      * 산·공원의 「展望台」「展望所」·view point 는 밖에서 경치를 보는 곳이라 넣지 않는다 (비 오는 날 실내로 보면 안 된다)
      */
     private static final Pattern OBSERVATORY_NAME = Pattern.compile(
-            "展望室|展望ロビー|展望スペース|展望フロア|展望デッキ|シティビュー|タワー|スカイ|(?i:sky|tower|observatory|observation)");
+            "展望室|展望ロビー|展望スペース|展望フロア|展望デッキ|シティビュー|タワー|スカイ|"
+            // 이름에 위 말이 없는 건물 전망대 (11-29: 오사카 시험에서 경치 보는 곳으로 분류돼 계단·자연 취향에 잘못 걸림)
+            + "ハルカス|空中庭園|通天閣|(?i:sky|tower|observatory|observation)");
 
     private static final String OBSERVATORY_TYPES = "observation_deck,tourist_attraction";
 

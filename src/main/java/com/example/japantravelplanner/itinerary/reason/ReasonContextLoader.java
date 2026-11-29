@@ -23,6 +23,6 @@ public class ReasonContextLoader {
         TripPreference preference = preferenceRepository.findByTripId(trip.getId()).orElse(null);
         var constraints = ItineraryPlanner.constraintsOf(preference);
         return new ReasonContext(ItineraryPlanner.interestsOf(trip),
-                foodFilterResolver.resolve(constraints, trip.getAllergies()), Wish.from(constraints));
+                foodFilterResolver.resolveFor(constraints, trip), Wish.from(constraints));
     }
 }

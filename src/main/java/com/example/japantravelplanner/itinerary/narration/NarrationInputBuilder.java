@@ -162,12 +162,7 @@ public final class NarrationInputBuilder {
 
     /** 관심사 → 한국어 */
     private static String interestLabel(Interest interest) {
-        return switch (interest) {
-            case FOOD -> "현지 음식";
-            case TRADITIONAL -> "전통 명소";
-            case SHOPPING -> "쇼핑";
-            case NIGHT_VIEW -> "야경";
-        };
+        return interest.label();
     }
 
     /** 취향 조건 카테고리 → 한국어 */
@@ -182,4 +177,4 @@ public final class NarrationInputBuilder {
             case ETC -> "기타";
         };
     }
-}
+}

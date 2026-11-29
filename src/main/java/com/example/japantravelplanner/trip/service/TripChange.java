@@ -29,7 +29,7 @@ public record TripChange(Impact impact, List<String> fields) {
     private static final Set<String> REGENERATE_FIELDS = Set.of(
             "startDate", "endDate", "travelers", "budget", "travelPace", "interests", "allergies",
             "arrivalAirport", "arrivalFlightTime", "departureAirport", "departureFlightTime",
-            "baseCity", "dayTripCities");
+            "baseCity", "dayTripCities", "taste");
 
     /** 시각만 다시 계산하면 되는 항목 */
     private static final Set<String> RETIME_FIELDS = Set.of(
@@ -57,6 +57,10 @@ public record TripChange(Impact impact, List<String> fields) {
         // 경로 안내만 바뀌어 일정은 그대로 (응답을 만들 때 경로를 다시 찾는다)
         if (request.getTransitPreference() != null) {
             check(fields, "transitPreference", trip.transitPreferenceOrAny(), request.getTransitPreference());
+        }
+        // 취향이 바뀌면 장소·식당이 달라질 수 있어 새로 만든다 (11-29). 화면은 PUT 전에 "새로 만들어요" 확인을 띄운다
+        if (request.getTaste() != null) {
+            check(fields, "taste", trip.tasteOrNone(), request.getTaste().toEntity());
         }
         check(fields, "accommodationName", text(trip.getAccommodationName()), text(request.getAccommodationName()));
         check(fields, "accommodationAddress", text(trip.getAccommodationAddress()), text(request.getAccommodationAddress()));
@@ -99,6 +103,7 @@ public record TripChange(Impact impact, List<String> fields) {
             case "mobilityConstraints" -> "이동 제약";
             case "transportMode" -> "이동수단";
             case "transitPreference" -> "대중교통 우선";
+            case "taste" -> "취향";
             case "accommodationName" -> "숙소 이름";
             case "accommodationAddress" -> "숙소 주소";
             case "arrivalAirport" -> "도착 공항";

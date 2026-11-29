@@ -261,7 +261,9 @@ public class DayZonePlanner {
                 : picked.stream().filter(p -> PlaceKind.of(p.attraction()) == kind).count();
         boolean near = picked.stream().anyMatch(p ->
                 GeoUtils.distanceMeters(p.lat(), p.lng(), candidate.lat(), candidate.lng()) <= props.getNearMeters());
-        return candidate.score() - sameKind * props.getSameKindPenalty() - (near ? props.getNearPenalty() : 0);
+        // 전망대는 하루에 둘이면 비슷한 경험이라 세 배로 감점 (11-29 오사카: 하루에 전망대 3곳)
+        double kindPenalty = sameKind * props.getSameKindPenalty() * (kind == PlaceKind.OBSERVATORY ? 3 : 1);
+        return candidate.score() - kindPenalty - (near ? props.getNearPenalty() : 0);
     }
 
     /** 숙소가 있는 지역 (지역 중심이 가장 가까운 곳) */

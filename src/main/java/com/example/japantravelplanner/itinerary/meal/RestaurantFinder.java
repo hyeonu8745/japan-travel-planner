@@ -185,6 +185,7 @@ public class RestaurantFinder {
             if (meal == Meal.DINNER && isSnackLed(r.genreOrBrand())) continue;   // 저녁은 간식이 대표인 곳 제외
             if (isDrinkLed(r.genreOrBrand())) continue;   // 술이 중심인 바는 끼니 후보가 아니다
             if (filter.excludes(genres)) continue;   // 피할 음식·알레르기 장르, 담배
+            if (filter.taste().smokeFree() && Boolean.TRUE.equals(r.getSmokingAllSeats())) continue;   // 취향: 흡연석 피하기
 
             int distance = (int) GeoUtils.distanceMeters(lat, lng,
                     r.getLocation().getY(), r.getLocation().getX());
@@ -194,12 +195,30 @@ public class RestaurantFinder {
                     : bayesian(r.getRatingVal(), reviews, mean, props.getPriorReviews());
             double score = base
                     + (Collections.disjoint(genres, filter.preferGenres()) ? 0 : props.getPreferBonus())
-                    - distance / 1000.0 * props.getDistancePenaltyPerKm();
+                    - distance / 1000.0 * props.getDistancePenaltyPerKm()
+                    + tasteBonus(r, filter.taste(), meal, genres, budgetMax, maxYen);
 
             result.add(new RestaurantCandidate(r, distance, score, relaxed));
         }
         result.sort(Comparator.comparingDouble(RestaurantCandidate::score).reversed());
         return result;
+    }
+
+    /** 음식 취향 가산 (11-29, FoodTaste) */
+    static double tasteBonus(Restaurant r, FoodTaste taste, Meal meal, Set<String> genres, int budgetMax, int maxYen) {
+        if (taste == null) return 0;
+        double bonus = 0;
+        if (taste.style() == com.example.japantravelplanner.trip.entity.FoodStyle.FAMOUS && Boolean.TRUE.equals(r.getHyakumeiten())) {
+            bonus += FoodTaste.FAMOUS_BONUS;
+        }
+        if (taste.style() == com.example.japantravelplanner.trip.entity.FoodStyle.VALUE && maxYen > 0) {
+            bonus += FoodTaste.VALUE_BONUS * Math.max(0, 1 - (double) budgetMax / maxYen);
+        }
+        if (taste.koreanMenu() && Boolean.TRUE.equals(r.getKoreanMenu())) bonus += FoodTaste.KOREAN_MENU_BONUS;
+        if (Boolean.TRUE.equals(taste.drinks()) && meal == Meal.DINNER && genres.stream().anyMatch(g -> g.contains("居酒屋"))) {
+            bonus += FoodTaste.DRINKS_BONUS;
+        }
+        return bonus;
     }
 
     /** 평점 없이 브랜드로 들어온 체인점 후보인지 */

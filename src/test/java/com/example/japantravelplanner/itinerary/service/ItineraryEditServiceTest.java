@@ -102,7 +102,7 @@ class ItineraryEditServiceTest {
         when(tripRepository.findByIdAndUserId(TRIP_ID, USER_ID)).thenReturn(Optional.of(trip));
         when(locator.locate(trip)).thenReturn(GF.createPoint(new Coordinate(139.70, 35.69)));
         when(budgetCalculator.calculate(anyInt(), anyInt(), anyInt(), anyDouble(), anyDouble())).thenReturn(new MealBudget(3100, 5700));
-        when(filterResolver.resolve(any(), any())).thenReturn(new FoodFilter(Set.of(), Set.of(), false));
+        when(filterResolver.resolveFor(any(), any())).thenReturn(new FoodFilter(Set.of(), Set.of(), false));
         when(typeLabels.toVisibleLabels(any())).thenReturn(List.of("관광명소"));
         when(itineraryRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt()))

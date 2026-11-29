@@ -221,4 +221,21 @@ class TripChangeTest {
 
         assertThat(TripChange.between(trip, request).fields()).doesNotContain("transitPreference");
     }
+
+    @Test
+    void 취향을_바꾸면_새로_만들고_기본값만_다시_보내면_그대로() {
+        Trip trip = trip();
+        TripRequestDto same = sameAs(trip);
+        same.setTaste(com.example.japantravelplanner.trip.dto.TasteDto.from(null));
+        assertThat(TripChange.between(trip, same).impact()).isEqualTo(TripChange.Impact.NONE);
+
+        TripRequestDto changed = sameAs(trip);
+        changed.setTaste(new com.example.japantravelplanner.trip.dto.TasteDto(
+                com.example.japantravelplanner.trip.entity.Companion.PARENTS, null, null, null, null, null,
+                null, null, null, null, null, null, null));
+        TripChange change = TripChange.between(trip, changed);
+        assertThat(change.impact()).isEqualTo(TripChange.Impact.REGENERATE);
+        assertThat(change.fields()).containsExactly("taste");
+        assertThat(change.labels()).isEqualTo("취향");
+    }
 }

@@ -592,7 +592,7 @@ public class ItineraryEditService {
         // 교체 후보의 예산은 그 일정을 만들 때 쓴 환율로 (환율이 날마다 바뀌어도 같은 일정 안에서는 같게)
         MealBudget budget = mealBudgetCalculator.calculate(trip.getBudget(), trip.getTravelers(),
                 ItineraryPlanner.daysOf(trip), foodRatio, latest.getKrwPerYen());
-        FoodFilter filter = foodFilterResolver.resolve(constraints, trip.getAllergies());
+        FoodFilter filter = foodFilterResolver.resolveFor(constraints, trip);
 
         return new Target(trip, latest, day, stop, day.getStops().indexOf(stop), options, filter, budget);
     }

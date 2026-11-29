@@ -546,7 +546,7 @@ public class ItineraryStopEditService {
                 .collect(Collectors.toSet());
         List<ScoredAttraction> eligible = attractionScorer
                 .score(attractionRepository.findAll(), ItineraryPlanner.interestsOf(ctx.trip()), java.util.Set.of(),
-                        ctx.day().getZone().getCity())   // 그날 도시 (당일치기 날은 그 도시)
+                        ctx.day().getZone().getCity(), ctx.trip().tasteOrNone())   // 그날 도시 (당일치기 날은 그 도시)
                 .stream()
                 .filter(c -> !used.contains(c.attraction().getId()))
                 .filter(c -> !com.example.japantravelplanner.itinerary.candidate.SeasonalClosures

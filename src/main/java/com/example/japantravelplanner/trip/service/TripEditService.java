@@ -137,6 +137,7 @@ public class TripEditService {
         trip.setMobilityConstraints(request.getMobilityConstraints());
         trip.setTransportMode(request.getTransportMode());
         if (request.getTransitPreference() != null) trip.setTransitPreference(request.getTransitPreference());
+        if (request.getTaste() != null) trip.setTaste(request.getTaste().toEntity());
         trip.setAccommodationName(request.getAccommodationName());
         trip.setAccommodationAddress(request.getAccommodationAddress());
         trip.setArrivalAirport(Airport.normalize(request.getArrivalAirport()));

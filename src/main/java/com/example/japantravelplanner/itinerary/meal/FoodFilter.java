@@ -12,10 +12,22 @@ import java.util.Set;
  * @param unfilteredAllergies 식당 장르로는 거를 수 없는 알레르기 재료 (땅콩·우유·계란 등, 요약에서 이름을 들어 안내)
  */
 public record FoodFilter(Set<String> preferGenres, Set<String> avoidGenres, boolean avoidSmoky,
-                         boolean hasAllergies, List<String> unfilteredAllergies) {
+                         boolean hasAllergies, List<String> unfilteredAllergies, FoodTaste taste) {
 
     public FoodFilter {
         unfilteredAllergies = unfilteredAllergies == null ? List.of() : List.copyOf(unfilteredAllergies);
+        taste = taste == null ? FoodTaste.NONE : taste;
+    }
+
+    /** 음식 취향 없이 (11-29 이전 모양) */
+    public FoodFilter(Set<String> preferGenres, Set<String> avoidGenres, boolean avoidSmoky,
+                      boolean hasAllergies, List<String> unfilteredAllergies) {
+        this(preferGenres, avoidGenres, avoidSmoky, hasAllergies, unfilteredAllergies, FoodTaste.NONE);
+    }
+
+    /** 음식 취향을 붙인 조건 */
+    public FoodFilter withTaste(FoodTaste foodTaste) {
+        return new FoodFilter(preferGenres, avoidGenres, avoidSmoky, hasAllergies, unfilteredAllergies, foodTaste);
     }
 
     /** 알레르기 없이 (좋아함·피함·흡연만) */
@@ -26,6 +38,7 @@ public record FoodFilter(Set<String> preferGenres, Set<String> avoidGenres, bool
     /** 이 장르의 식당을 후보에서 뺄지 (피할 장르가 하나라도 있거나, 담배를 피하는데 흡연 장르) */
     public boolean excludes(Set<String> genres) {
         if (genres.stream().anyMatch(avoidGenres::contains)) return true;
-        return avoidSmoky && genres.stream().anyMatch(RestaurantFinder::isSmokyGenre);
+        // 담배를 피하거나 술을 안 마시면(취향) 이자카야·바 장르를 뺀다
+        return (avoidSmoky || taste.noDrinks()) && genres.stream().anyMatch(RestaurantFinder::isSmokyGenre);
     }
 }

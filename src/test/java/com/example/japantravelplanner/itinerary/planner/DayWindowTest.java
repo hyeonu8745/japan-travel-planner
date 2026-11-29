@@ -63,4 +63,15 @@ class DayWindowTest {
         DayWindow w = DayWindow.of(true, true, LocalTime.of(10, 0), LocalTime.of(12, 0), false);
         assertThat(w.isEmpty()).isTrue();
     }
+
+    @Test
+    void 하루_시작_취향은_첫날이_아니면_그대로_쓰고_첫날은_도착이_늦으면_도착_기준() {
+        DayWindow late = DayWindow.of(false, false, null, null, false, null, null, 11 * 60);
+        assertThat(late.start()).isEqualTo(java.time.LocalTime.of(11, 0));
+        assertThat(late.lunch()).isTrue();
+        DayWindow early = DayWindow.of(false, false, null, null, false, null, null, 8 * 60 + 30);
+        assertThat(early.start()).isEqualTo(java.time.LocalTime.of(8, 30));
+        DayWindow firstDay = DayWindow.of(true, false, null, null, false, 14 * 60, null, 8 * 60 + 30);
+        assertThat(firstDay.start()).isEqualTo(java.time.LocalTime.of(14, 0));
+    }
 }

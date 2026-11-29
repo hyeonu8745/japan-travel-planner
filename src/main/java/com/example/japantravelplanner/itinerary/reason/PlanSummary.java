@@ -85,6 +85,11 @@ public final class PlanSummary {
                 ? "말씀하신 '" + wish.label() + "' 취향에 맞는 곳은 이번 동선에 넣지 못했어요."
                 : "말씀하신 '" + wish.label() + "' 취향에 맞는 곳: " + names(names)));
 
+        // 조건 화면 취향 (11-29): 실제로 반영한 것만
+        if (itinerary.getTrip() != null) {
+            lines.addAll(TasteLines.of(itinerary.getTrip().tasteOrNone(), stops, PlanSummary::displayName));
+        }
+
         // 식당
         List<ItineraryStop> meals = stops.stream().filter(stop -> stop.getType() != StopType.ATTRACTION).toList();
         if (!meals.isEmpty()) {

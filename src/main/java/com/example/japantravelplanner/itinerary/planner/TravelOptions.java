@@ -89,9 +89,13 @@ public record TravelOptions(LegMode mode, int walkThresholdMinutes, boolean comp
             int threshold = Math.max(MIN_WALK_MINUTES, Math.min(MAX_WALK_MINUTES, stated));
             return new TravelOptions(mode, threshold, threshold < props.getWalkThresholdMinutes(), dailyWalk);
         }
-        return chatGentle
-                ? new TravelOptions(mode, props.getRelaxedWalkThresholdMinutes(), true, dailyWalk)
-                : new TravelOptions(mode, props.getWalkThresholdMinutes(), false, dailyWalk);
+        if (chatGentle) return new TravelOptions(mode, props.getRelaxedWalkThresholdMinutes(), true, dailyWalk);
+        // 취향 "오래 걷기 피하기"(11-29): 걸어서 10분 넘으면 대중교통으로. 가까운 곳 위주(compact)는 켜지 않는다 —
+        // compact 는 종류를 섞지 않아 전망대 3곳이 한날에 몰렸다 (11-29 오사카 시험). 넓은 공원·산책로는 취향 점수로 낮춘다
+        if (trip.tasteOrNone().avoids(com.example.japantravelplanner.trip.entity.Avoid.LONG_WALK)) {
+            return new TravelOptions(mode, props.getRelaxedWalkThresholdMinutes(), false, dailyWalk);
+        }
+        return new TravelOptions(mode, props.getWalkThresholdMinutes(), false, dailyWalk);
     }
 
     /** 가까운 곳·적게 걷기를 원하는 말이 있는지 (계단, 체력, 무릎 등) */

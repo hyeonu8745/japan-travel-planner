@@ -421,7 +421,7 @@ public class ItineraryAttractionEditService {
         Set<Long> used = usedAttractionIds(target.latest());
         List<ScoredAttraction> eligible = attractionScorer
                 .score(attractionRepository.findAll(), ItineraryPlanner.interestsOf(target.trip()), java.util.Set.of(),
-                        target.day().getZone().getCity())   // 그날 도시 (당일치기 날은 그 도시)
+                        target.day().getZone().getCity(), target.trip().tasteOrNone())   // 그날 도시 (당일치기 날은 그 도시)
                 .stream()
                 .filter(c -> !used.contains(c.attraction().getId()))
                 .filter(c -> !target.night() || NightSpots.isNightCandidate(c.attraction()))

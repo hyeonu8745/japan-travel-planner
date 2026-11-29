@@ -83,12 +83,7 @@ public final class StopReasons {
 
     /** 관심사 → 한국어 이름 */
     public static String interestLabel(Interest interest) {
-        return switch (interest) {
-            case FOOD -> "현지 음식";
-            case TRADITIONAL -> "전통 명소";
-            case SHOPPING -> "쇼핑";
-            case NIGHT_VIEW -> "야경";
-        };
+        return interest.label();
     }
 
     /** 관광지 이유: 맞는 관심사, 대화 취향, 꼭 가는 대표 명소, 높은 평점, 아주 많은 리뷰 */

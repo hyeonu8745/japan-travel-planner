@@ -42,7 +42,13 @@ public record DayWindow(LocalTime start, LocalTime end, boolean lunch, boolean d
      */
     public static DayWindow of(boolean firstDay, boolean lastDay, LocalTime arrival, LocalTime departure,
                                boolean nightView, Integer flightStart, Integer flightEnd) {
-        int start = DEFAULT_START;
+        return of(firstDay, lastDay, arrival, departure, nightView, flightStart, flightEnd, DEFAULT_START);
+    }
+
+    /** @param dayStart 하루 시작 (분, 취향 8:30·9:30·11:00, 11-29). 첫날은 비행기·도착 시각이 더 늦으면 그쪽 */
+    public static DayWindow of(boolean firstDay, boolean lastDay, LocalTime arrival, LocalTime departure,
+                               boolean nightView, Integer flightStart, Integer flightEnd, int dayStart) {
+        int start = dayStart;
         int end = nightView ? NIGHT_END : DEFAULT_END;
 
         if (firstDay && flightStart != null) {

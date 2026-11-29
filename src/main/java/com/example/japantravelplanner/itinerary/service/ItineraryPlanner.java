@@ -66,6 +66,12 @@ public class ItineraryPlanner {
                          List<ScheduledDay> days, List<DayWindow> windows) {
     }
 
+    /** 저녁 뒤 야경을 넣는지: 취향 "밤 일정"을 골랐으면 그것, 아니면 관심사 야경 (11-29) */
+    static boolean nightViewOf(Trip trip, List<Interest> interests) {
+        Boolean nightOut = trip.tasteOrNone().getNightOut();
+        return nightOut != null ? nightOut : interests.contains(Interest.NIGHT_VIEW);
+    }
+
     /** 계산 기록(trace) 없이 일정 계산 */
     public Result plan(Trip trip, TripPreference preference, Point hotel) {
         return plan(trip, preference, hotel, null);
@@ -75,7 +81,7 @@ public class ItineraryPlanner {
     public Result plan(Trip trip, TripPreference preference, Point hotel, Double krwPerYen) {
         List<PreferenceConstraint> constraints = constraintsOf(preference);
         List<Interest> interests = interestsOf(trip);
-        boolean nightView = interests.contains(Interest.NIGHT_VIEW);
+        boolean nightView = nightViewOf(trip, interests);
         int days = daysOf(trip);
 
         TravelOptions options = TravelOptions.of(trip, constraints, travelProperties);
@@ -85,7 +91,7 @@ public class ItineraryPlanner {
         MealBudget budget = krwPerYen == null
                 ? mealBudgetCalculator.calculate(trip.getBudget(), trip.getTravelers(), days, foodRatio)
                 : mealBudgetCalculator.calculate(trip.getBudget(), trip.getTravelers(), days, foodRatio, krwPerYen);
-        FoodFilter filter = foodFilterResolver.resolve(constraints, trip.getAllergies());
+        FoodFilter filter = foodFilterResolver.resolveFor(constraints, trip);
         MealHistory history = new MealHistory(trip.excludedRestaurants());   // 사용자가 바꾼 식당은 다시 넣지 않는다
 
         Zones planned = planZones(trip, constraints, hotel, options.compact());
@@ -97,7 +103,7 @@ public class ItineraryPlanner {
             DayWindow window = DayWindow.of(day.dayNumber() == 1, day.dayNumber() == days,
                     preference == null ? null : preference.getArrivalTime(),
                     preference == null ? null : preference.getDepartureTime(),
-                    nightView, flightStart, flightEnd);
+                    nightView, flightStart, flightEnd, trip.tasteOrNone().dayStartOrNormal().minutes());
             // 당일치기 날: 아침에 숙소를 나서 이동한 만큼 늦게 시작하고, 돌아올 시간만큼 일찍 끝낸다
             DayWindow dayTripWindow = window;
             window = DayTrips.routeOf(trip, day.zone()).map(r -> DayTrips.window(dayTripWindow, r)).orElse(window);
@@ -162,7 +168,9 @@ public class ItineraryPlanner {
                 }
             }
             // 오후 쉬는 시간 카페 한 곳 (시간이 남는 날만, 같은 가게는 여행 전체에서 한 번)
-            scheduled = cafePlanner.addBreak(scheduled, window, start, options, filter, history.usedIds());
+            if (trip.tasteOrNone().cafeBreakOn()) {   // 취향에서 카페를 끄면 넣지 않는다 (11-29)
+                scheduled = cafePlanner.addBreak(scheduled, window, start, options, filter, history.usedIds());
+            }
             if (parkDay) scheduled = withNote(scheduled, FullDayParks.NOTE);
             if (dayTrip.isPresent()) {
                 scheduled = withNote(scheduled, DayTrips.note(trip.getBaseCity(), day.zone().getCity(), dayTrip.get(), window.dinner()));
@@ -289,7 +297,7 @@ public class ItineraryPlanner {
         List<com.example.japantravelplanner.attraction.entity.Attraction> all = attractionRepository.findAll();
         List<Interest> interests = interestsOf(trip);
         java.util.Set<Wish> wishes = Wish.from(constraints);
-        List<ScoredAttraction> scored = scorer.score(all, interests, wishes, trip.getBaseCity());
+        List<ScoredAttraction> scored = scorer.score(all, interests, wishes, trip.getBaseCity(), trip.tasteOrNone());
         int days = daysOf(trip);
         int perDay = trip.getTravelPace().attractionsPerDay();
         double range = dayZonePlanner.rangeMeters(compact, trip.getTransportMode() == TransportMode.RENTAL_CAR);
@@ -297,7 +305,7 @@ public class ItineraryPlanner {
         DayTrips.Assignment assignment = DayTrips.assign(trip, days);
         Map<City, List<ScoredAttraction>> byCity = new java.util.EnumMap<>(City.class);
         for (City city : assignment.byDay().values()) {
-            byCity.put(city, scorer.score(all, interests, wishes, city));
+            byCity.put(city, scorer.score(all, interests, wishes, city, trip.tasteOrNone()));
         }
 
         // 숙소 도시로 도는 날의 실제 날짜 (당일치기 날을 뺀 날): 그날 닫는 관광지를 날짜로 판단한다 (11-29)
