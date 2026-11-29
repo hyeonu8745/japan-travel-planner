@@ -67,7 +67,8 @@ public class ItineraryChatEditService {
     static final int MAX_OPTIONS = 3;
     static final int RECENT_MESSAGES = 4;
     static final String HELP = "예를 들어 \"2일차 저녁을 스시로 바꿔줘\", \"3일차 두 번째 장소 빼줘\", "
-            + "\"1일차에 정원 하나 넣어줘\"처럼 말씀해 주세요.";
+            + "\"1일차에 정원 하나 넣어줘\", \"센소지를 3일차로 옮겨줘\", \"방금 거 취소\"처럼 말씀해 주세요.";
+    static final int MAX_STEPS = 5;
 
     static final String POSTER_GUIDE = "포스터는 채팅으로는 만들 수 없어요. 포스터 화면의 [만들기]에서 그림 스타일(수채화·레트로·미니멀·스티커)과 "
             + "넣고 싶은 캐릭터 설명을 골라 만들 수 있어요. 일정을 바꾼 뒤라면 거기서 다시 만들어 주세요.";
@@ -98,7 +99,7 @@ public class ItineraryChatEditService {
     private static final Pattern DO_IT = Pattern.compile(
             "^(네|넵|예|응|어|그래|좋아|좋아요|오케이|ok)?[\\s,.!~]*((거기|그곳|그거|그걸|이거|이걸|그쪽)(로|으로|에|에다)?\\s*)?"
                     + "(그렇게\\s*)?(넣어|바꿔|빼|옮겨|해)\\s*(줘|주세요|줄래|줄래요|요|봐|봐요)?[\\s.!~]*$");
-    /** 카페 바꾸기를 말했을 때의 안내 (%d = 일차) */
+    /** (11-29 전) 카페 바꾸기를 말했을 때의 안내 (%d = 일차). 지금은 채팅으로도 카페를 바꾼다 */
     static final String CAFE_GUIDE = "쉬는 시간 카페는 채팅으로는 아직 바꿀 수 없어요. 일정 화면의 카페 바꾸기 버튼을 써 주세요. "
             + "필요 없으면 \"DAY%d 카페 빼줘\"라고 말해 주세요.";
 
@@ -108,6 +109,10 @@ public class ItineraryChatEditService {
     private static final Pattern NUMBER = Pattern.compile("^\\s*([1-9])\\s*(번|번째)?\\s*(으로|로|요|이요)?\\s*"
             + "((바꿔|해|넣어|골라|할게|갈게|부탁해)\\s*(줘|주세요|줄래|줄래요|요)?)?[\\s.!~]*$");
     private static final List<String> ORDINALS = List.of("첫", "두", "세");
+    /** "방금 거 취소해줘", "아까대로 돌려줘", "원래대로 해줘", "되돌려줘" (11-29) */
+    private static final Pattern UNDO = Pattern.compile(
+            "^((방금|아까|마지막)\\s*(거|것|꺼|변경|수정|바꾼\\s*거)?\\s*(는|은)?\\s*(취소|되돌려|돌려|원래대로)|아까\\s*대로|원래\\s*대로|되돌려|실행\\s*취소)"
+                    + ".{0,10}$");
 
     private final TripRepository tripRepository;
     private final ItineraryRepository itineraryRepository;
@@ -176,8 +181,10 @@ public class ItineraryChatEditService {
 
     /** 대기 중인 변경이 있을 때 "네", "아니요", "2번"은 AI 없이 알아듣는다 */
     static EditCommand quickCommand(String content, PendingEdit pending) {
-        if (pending == null || content == null) return null;
+        if (content == null) return null;
         String text = content.strip().toLowerCase(Locale.ROOT);
+        if (UNDO.matcher(text).matches()) return EditCommand.of("UNDO");
+        if (pending == null) return null;
         if (NO.matcher(text).matches()) return EditCommand.of("CANCEL");
         boolean hasOptions = pending.options() != null && !pending.options().isEmpty();
         if (hasOptions) {
@@ -227,7 +234,12 @@ public class ItineraryChatEditService {
         Integer named = ("REPLACE".equals(intent) || "ADD".equals(intent) || "CHOOSE".equals(intent))
                 && samePlaceAsPending(snapshot, pending, command) ? optionNamed(pending, command.target()) : null;
         if (named != null) return choose(userId, tripId, snapshot, pending, named);
+        // 한 메시지에 여러 변경 (11-29): 하나씩 정해서 한 번에 확인받는다
+        if (command.hasMore() && !List.of("CONFIRM", "CANCEL", "CHOOSE", "UNDO", "OTHER").contains(intent)) {
+            return proposeBatch(userId, tripId, snapshot, command);
+        }
         return switch (intent) {
+            case "UNDO" -> proposeUndo(snapshot);
             case "CONFIRM" -> confirm(userId, tripId, snapshot, pending);
             case "CHOOSE" -> choose(userId, tripId, snapshot, pending, command.choiceIndex());
             case "CANCEL" -> Outcome.reply(pending == null ? "알겠어요." : "알겠어요, 그대로 둘게요.");
@@ -242,6 +254,7 @@ public class ItineraryChatEditService {
     /** "네": 기다리던 변경을 적용한다 (선택지가 여러 개면 번호를 묻는다) */
     private Outcome confirm(Long userId, Long tripId, Snapshot snapshot, PendingEdit pending) {
         if (pending == null) return Outcome.reply("지금 확인할 변경이 없어요. " + HELP);
+        if (PendingEdit.BATCH.equals(pending.kind())) return applyBatch(userId, tripId, snapshot, pending);
         if (pending.needsChoice()) return Outcome.reply("번호로 골라 주세요.", pending);
         PendingEdit.Option only = pending.options() == null || pending.options().isEmpty() ? null : pending.options().get(0);
         return apply(userId, tripId, snapshot, pending, only);
@@ -264,10 +277,6 @@ public class ItineraryChatEditService {
         if (stop == null) return Outcome.reply("어느 항목을 바꿀지 찾지 못했어요. 몇 일차의 어떤 장소인지 알려주세요.");
         String target = blankToNull(command.target());
         String where = "DAY" + stop.day() + " " + stop.kindLabel();
-        if (stop.type() == StopType.CAFE) {
-            // 쉬는 시간 카페는 아직 다른 곳으로 바꿀 수 없다 (빼기·순서 옮기기만)
-            return Outcome.reply(CAFE_GUIDE.formatted(stop.day()));
-        }
 
         List<Scored> options = new ArrayList<>();
         String kind;
@@ -281,7 +290,8 @@ public class ItineraryChatEditService {
             }
         } else {
             kind = PendingEdit.REPLACE_MEAL;
-            Set<String> genres = target == null ? Set.of() : foodDictionary.findGenres(target, FoodPreferenceType.PREFER);
+            Set<String> genres = target == null || stop.type() == StopType.CAFE ? Set.of()
+                    : foodDictionary.findGenres(target, FoodPreferenceType.PREFER);
             // 원하는 음식이 있으면 그 장르만 넓게(3km, 예산 조금 넘는 곳까지) 먼저 찾는다.
             // (보통 후보는 500m·예산 안이라 "둘째날 스시"에 스시집이 없고 다른 음식만 나올 수 있다)
             StopCandidatesResponseDto found = genres.isEmpty() ? null
@@ -303,17 +313,30 @@ public class ItineraryChatEditService {
         return propose(snapshot, kind, stop.stopId(), stop.day(), null, where, stop.name(), target, options);
     }
 
-    /** 넣기 제안: 그날 넣을 자리 근처의 관광지 후보 중 원하는 것과 맞는 곳을 앞에 */
+    /** 넣기 제안: 관광지면 그날 넣을 자리 근처 관광지 후보, 점심·저녁·카페면 그 자리 근처 식당·카페 추천 (11-29) */
     private Outcome proposeAdd(Long userId, Long tripId, Snapshot snapshot, EditCommand command) {
         StopRef after = "START".equalsIgnoreCase(String.valueOf(command.afterRef())) ? null
                 : snapshot.refs().get(normalizeRef(command.afterRef()));
         Integer day = command.day() != null ? command.day() : after == null ? null : after.day();
         DayView view = day == null ? null : snapshot.day(day);
         if (view == null) return Outcome.reply("몇 일차에 넣을지 알려주세요.");
+        StopType slot = slotOf(command.slot());
+        String target = blankToNull(command.target());
+        if (slot != StopType.ATTRACTION) {
+            // 그날 이미 점심·저녁이 있으면 넣지 않고 그 끼니를 바꾸자고 한다
+            StopRef existing = slot == StopType.CAFE ? null
+                    : view.stops().stream().filter(s -> s.type() == slot).findFirst().orElse(null);
+            if (existing != null) {
+                return proposeReplace(userId, tripId, snapshot, new EditCommand("REPLACE", existing.ref(), null, null,
+                        command.target(), null, null, ""));
+            }
+            int position = "START".equalsIgnoreCase(String.valueOf(command.afterRef())) ? 0
+                    : after != null && after.day() == day ? after.index() + 1 : view.defaultPosition(slot);
+            return proposeAddMeal(userId, tripId, snapshot, day, position, slot, target);
+        }
         int position = "START".equalsIgnoreCase(String.valueOf(command.afterRef())) ? 0
                 : after != null && after.day() == day ? after.index() + 1 : view.defaultAddPosition();
 
-        String target = blankToNull(command.target());
         var found = stopEditService.addCandidates(userId, tripId, day, position);
         List<Scored> options = new ArrayList<>();
         for (var c : found.candidates()) {
@@ -322,6 +345,54 @@ public class ItineraryChatEditService {
                     matchesPlace(target, c.name(), c.nameKo(), c.labels(), true), false));
         }
         return propose(snapshot, PendingEdit.ADD, null, day, position, "DAY" + day + "에 넣을 곳", null, target, options);
+    }
+
+    /** 점심·저녁·카페 넣기 제안: 그 자리 앞뒤 중간 근처 추천 (직접 짜기 추천과 같은 규칙) */
+    private Outcome proposeAddMeal(Long userId, Long tripId, Snapshot snapshot, int day, int position, StopType slot,
+                                   String target) {
+        List<Scored> options = mealOptions(userId, tripId, day, position, slot, target);
+        String where = "DAY" + day + "에 넣을 " + kindLabel(slot);
+        Outcome proposed = propose(snapshot, PendingEdit.ADD_MEAL, null, day, position, where, null, target, options);
+        if (proposed.pending() == null) return proposed;
+        PendingEdit p = proposed.pending();
+        return Outcome.reply(proposed.reply(), new PendingEdit(p.kind(), p.version(), null, day, position, null,
+                p.options(), null, null, slot.name(), null, null));
+    }
+
+    private List<Scored> mealOptions(Long userId, Long tripId, int day, int position, StopType slot, String target) {
+        StopCandidatesResponseDto found = editService.suggestions(userId, tripId, day, slot, position);
+        Set<String> genres = target == null || slot == StopType.CAFE ? Set.of()
+                : foodDictionary.findGenres(target, FoodPreferenceType.PREFER);
+        List<Scored> options = new ArrayList<>();
+        for (var c : found.candidates()) {
+            boolean match = target != null && (!Collections.disjoint(genresOf(c.genre()), genres)
+                    || matchesPlace(target, c.name(), c.nameKo(), c.genreLabels(), false));
+            options.add(new Scored(c.id(), true, c.name(), c.nameKo(),
+                    mealDetail(c.genre(), c.rating(), c.travel(), c.budgetRelaxed(), c.closedOnVisitDay()),
+                    match, c.closedOnVisitDay()));
+        }
+        options.sort(Comparator.comparing(Scored::closed));
+        return options;
+    }
+
+    /** "LUNCH" → 점심 (모르는 값이면 관광지) */
+    static StopType slotOf(String slot) {
+        if (slot == null) return StopType.ATTRACTION;
+        return switch (slot.strip().toUpperCase(Locale.ROOT)) {
+            case "LUNCH" -> StopType.LUNCH;
+            case "DINNER" -> StopType.DINNER;
+            case "CAFE" -> StopType.CAFE;
+            default -> StopType.ATTRACTION;
+        };
+    }
+
+    private static String kindLabel(StopType type) {
+        return switch (type) {
+            case LUNCH -> "점심";
+            case DINNER -> "저녁";
+            case CAFE -> "카페";
+            default -> "관광지";
+        };
     }
 
     /**
@@ -361,7 +432,7 @@ public class ItineraryChatEditService {
     private Outcome proposeDelete(Snapshot snapshot, EditCommand command) {
         StopRef stop = snapshot.refs().get(normalizeRef(command.stopRef()));
         if (stop == null) return Outcome.reply("어느 항목을 뺄지 찾지 못했어요. 몇 일차의 어떤 장소인지 알려주세요.");
-        if (snapshot.day(stop.day()).stops().size() <= 1) {
+        if (snapshot.day(stop.day()).stops().size() <= 1 && !snapshot.manual()) {
             return Outcome.reply("DAY" + stop.day() + "의 마지막 항목이라 뺄 수 없어요. 다른 곳으로 바꾸는 건 할 수 있어요.");
         }
         PendingEdit pending = new PendingEdit(PendingEdit.DELETE, snapshot.version(), stop.stopId(), stop.day(),
@@ -376,10 +447,11 @@ public class ItineraryChatEditService {
         if (stop == null) return Outcome.reply("어느 항목을 옮길지 찾지 못했어요. 몇 일차의 어떤 장소인지 알려주세요.");
         boolean toStart = "START".equalsIgnoreCase(String.valueOf(command.afterRef()));
         StopRef after = toStart ? null : snapshot.refs().get(normalizeRef(command.afterRef()));
+        // 다른 날로 (11-29): 옮길 날을 말했거나, 뒤에 둘 항목이 다른 날에 있으면
+        Integer toDay = command.day() != null && command.day() != stop.day() ? command.day()
+                : after != null && after.day() != stop.day() ? Integer.valueOf(after.day()) : null;
+        if (toDay != null) return proposeMoveDay(snapshot, stop, toDay, toStart, after);
         if (!toStart && after == null) return Outcome.reply("어느 항목 뒤로 옮길지 알려주세요.");
-        if (after != null && after.day() != stop.day()) {
-            return Outcome.reply("다른 날로 옮기는 건 아직 할 수 없어요. 그날에서 빼고 다른 날에 넣는 방법은 있어요.");
-        }
         List<StopRef> order = new ArrayList<>(snapshot.day(stop.day()).stops());
         order.remove(stop);
         order.add(toStart ? 0 : order.indexOf(after) + 1, stop);
@@ -392,6 +464,272 @@ public class ItineraryChatEditService {
             sb.append(i + 1).append(". ").append(order.get(i).name()).append('\n');
         }
         return Outcome.reply(sb.append("점심·저녁 시간과 맞지 않으면 안내만 드리고 그대로 바꿔요.").toString(), pending);
+    }
+
+    /** 다른 날로 옮기기 제안 (그날 하나 남은 항목은 직접 짜기만) */
+    private Outcome proposeMoveDay(Snapshot snapshot, StopRef stop, int toDay, boolean toStart, StopRef after) {
+        DayView target = snapshot.day(toDay);
+        if (target == null) return Outcome.reply("DAY" + toDay + "는 일정에 없어요. 몇 일차로 옮길지 다시 알려주세요.");
+        if (snapshot.day(stop.day()).stops().size() <= 1 && !snapshot.manual()) {
+            return Outcome.reply("DAY" + stop.day() + "에 하나 남은 항목이라 다른 날로 옮길 수 없어요.");
+        }
+        int position = toStart ? 0 : after != null && after.day() == toDay ? after.index() + 1
+                : stop.type() == StopType.ATTRACTION ? target.defaultAddPosition() : target.defaultPosition(stop.type());
+        PendingEdit pending = new PendingEdit(PendingEdit.MOVE_DAY, snapshot.version(), stop.stopId(), toDay, position,
+                null, List.of(), stop.name(), stop.day(), null, null, null);
+        String place = position == 0 ? "맨 앞" : position >= target.stops().size() ? "맨 뒤"
+                : "'" + target.stops().get(position - 1).name() + "' 다음";
+        return Outcome.reply("'" + stop.name() + "'을(를) DAY" + stop.day() + "에서 DAY" + toDay + " " + place
+                + "으로 옮길까요? 두 날 모두 시간을 다시 계산해요.", pending);
+    }
+
+    /** 되돌리기 제안: 방금 채팅으로 바꾼 것이면 그 전 버전, 아니면 바로 앞 버전 (11-29) */
+    private Outcome proposeUndo(Snapshot snapshot) {
+        Integer restoreTo;
+        String what;
+        PendingEdit last = snapshot.lastApplied();
+        if (last != null && last.version() == snapshot.version() && last.restoreTo() != null) {
+            restoreTo = last.restoreTo();
+            what = "방금 채팅으로 바꾼 것";
+        } else if (snapshot.version() > 1) {
+            restoreTo = snapshot.version() - 1;
+            what = snapshot.changeNote() == null || snapshot.changeNote().isBlank() ? "마지막 변경"
+                    : "마지막 변경(" + snapshot.changeNote() + ")";
+        } else {
+            return Outcome.reply("되돌릴 변경이 없어요. 지금이 처음 만든 일정이에요.");
+        }
+        PendingEdit pending = new PendingEdit(PendingEdit.UNDO, snapshot.version(), null, null, null, null, List.of(),
+                null, null, null, restoreTo, null);
+        return Outcome.reply(what + "을 되돌려 버전 " + restoreTo + " 일정으로 돌아갈까요? 지금 일정도 변경 이력에 남아요.", pending);
+    }
+
+    // ===================== 여러 변경 한 번에 (11-29) =====================
+
+    /** 여러 변경을 하나씩 정해서(바꾸기·넣기는 가장 맞는 곳 하나) 목록으로 보여 주고 한 번에 확인받는다 */
+    private Outcome proposeBatch(Long userId, Long tripId, Snapshot snapshot, EditCommand command) {
+        List<PendingEdit.Item> items = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        int n = 0;
+        for (EditCommand.Step step : command.steps()) {
+            if (++n > MAX_STEPS) break;
+            try {
+                PendingEdit.Item item = batchItem(userId, tripId, snapshot, EditCommand.of(step));
+                if (item == null) skipped.add(stepLabel(step));
+                else items.add(item);
+            } catch (BadRequestException | NotFoundException | ConflictException e) {
+                skipped.add(stepLabel(step) + " (" + e.getMessage() + ")");
+            }
+        }
+        if (items.isEmpty()) {
+            return Outcome.reply("말씀하신 변경을 찾지 못했어요. 하나씩 말씀해 주세요. " + HELP);
+        }
+        StringBuilder sb = new StringBuilder("이렇게 한 번에 바꿀까요?\n");
+        for (int i = 0; i < items.size(); i++) sb.append(i + 1).append(". ").append(items.get(i).label()).append('\n');
+        if (!skipped.isEmpty()) sb.append("이건 찾지 못해 뺐어요: ").append(String.join(", ", skipped)).append('\n');
+        sb.append("'네'라고 하면 순서대로 바꾸고, 하나씩 고르고 싶으면 따로 말씀해 주세요.");
+        PendingEdit pending = new PendingEdit(PendingEdit.BATCH, snapshot.version(), null, null, null, null, List.of(),
+                null, null, null, null, items);
+        return Outcome.reply(sb.toString(), pending);
+    }
+
+    private static String stepLabel(EditCommand.Step step) {
+        return (step.stopRef() != null ? step.stopRef() + " " : step.day() != null ? "DAY" + step.day() + " " : "")
+                + switch (String.valueOf(step.intent())) {
+                    case "REPLACE" -> "바꾸기";
+                    case "DELETE" -> "빼기";
+                    case "MOVE" -> "옮기기";
+                    case "ADD" -> "넣기";
+                    default -> "요청";
+                };
+    }
+
+    /** 한 단계 → 적용할 변경 (항목은 "종류:id" 로 가리킨다). 못 정하면 null */
+    private PendingEdit.Item batchItem(Long userId, Long tripId, Snapshot snapshot, EditCommand c) {
+        String intent = String.valueOf(c.intent());
+        StopRef stop = snapshot.refs().get(normalizeRef(c.stopRef()));
+        String target = blankToNull(c.target());
+        switch (intent) {
+            case "DELETE" -> {
+                if (stop == null) return null;
+                return new PendingEdit.Item(PendingEdit.DELETE, stop.day(), stop.key(), null, null, null, null,
+                        "DAY" + stop.day() + " '" + stop.name() + "' 빼기");
+            }
+            case "MOVE" -> {
+                if (stop == null) return null;
+                boolean toStart = "START".equalsIgnoreCase(String.valueOf(c.afterRef()));
+                StopRef after = toStart ? null : snapshot.refs().get(normalizeRef(c.afterRef()));
+                Integer toDay = c.day() != null && c.day() != stop.day() ? c.day()
+                        : after != null && after.day() != stop.day() ? Integer.valueOf(after.day()) : null;
+                String afterKey = toStart ? "START" : after == null ? null : after.key();
+                if (toDay != null) {
+                    if (snapshot.day(toDay) == null) return null;
+                    return new PendingEdit.Item(PendingEdit.MOVE_DAY, stop.day(), stop.key(), toDay, afterKey, null, null,
+                            "'" + stop.name() + "' DAY" + stop.day() + " → DAY" + toDay);
+                }
+                if (afterKey == null) return null;
+                return new PendingEdit.Item(PendingEdit.MOVE, stop.day(), stop.key(), null, afterKey, null, null,
+                        "DAY" + stop.day() + " '" + stop.name() + "' " + (toStart ? "맨 앞으로" : "'" + after.name() + "' 뒤로"));
+            }
+            case "REPLACE" -> {
+                if (stop == null) return null;
+                List<Scored> options = stop.type() == StopType.ATTRACTION
+                        ? attractionOptions(userId, tripId, stop, target) : mealReplaceOptions(userId, tripId, stop, target);
+                Scored best = best(options, target);
+                if (best == null) return null;
+                String label = withKoreanNames(List.of(best)).get(0).label();
+                return new PendingEdit.Item(stop.type() == StopType.ATTRACTION ? PendingEdit.REPLACE_ATTRACTION
+                        : PendingEdit.REPLACE_MEAL, stop.day(), stop.key(), null, null, best.id(), null,
+                        "DAY" + stop.day() + " " + stop.kindLabel() + ": " + stop.name() + " → " + label
+                                + (target != null && !best.matches() ? " ('" + target + "'에 맞는 곳이 없어 대신)" : ""));
+            }
+            case "ADD" -> {
+                StopRef after = "START".equalsIgnoreCase(String.valueOf(c.afterRef())) ? null
+                        : snapshot.refs().get(normalizeRef(c.afterRef()));
+                Integer day = c.day() != null ? c.day() : after == null ? null : after.day();
+                DayView view = day == null ? null : snapshot.day(day);
+                if (view == null) return null;
+                StopType slot = slotOf(c.slot());
+                String afterKey = "START".equalsIgnoreCase(String.valueOf(c.afterRef())) ? "START"
+                        : after != null && after.day() == day ? after.key() : null;
+                int position = "START".equals(afterKey) ? 0 : after != null && after.day() == day ? after.index() + 1
+                        : slot == StopType.ATTRACTION ? view.defaultAddPosition() : view.defaultPosition(slot);
+                List<Scored> options;
+                if (slot == StopType.ATTRACTION) {
+                    options = new ArrayList<>();
+                    for (var a : stopEditService.addCandidates(userId, tripId, day, position).candidates()) {
+                        options.add(new Scored(a.id(), false, a.name(), a.nameKo(),
+                                attractionDetail(a.labels(), a.travel(), a.fitsInDay()),
+                                matchesPlace(target, a.name(), a.nameKo(), a.labels(), true), false));
+                    }
+                } else {
+                    options = mealOptions(userId, tripId, day, position, slot, target);
+                }
+                Scored best = best(options, target);
+                if (best == null) return null;
+                String label = withKoreanNames(List.of(best)).get(0).label();
+                return new PendingEdit.Item(slot == StopType.ATTRACTION ? PendingEdit.ADD : PendingEdit.ADD_MEAL, day, null,
+                        null, afterKey, best.id(), slot == StopType.ATTRACTION ? null : slot.name(),
+                        "DAY" + day + "에 " + kindLabel(slot) + " 넣기: " + label
+                                + (target != null && !best.matches() ? " ('" + target + "'에 맞는 곳이 없어 대신)" : ""));
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    /** 원하는 것과 맞는 곳이 있으면 그 첫 번째, 없으면 첫 후보 */
+    private static Scored best(List<Scored> options, String target) {
+        if (options.isEmpty()) return null;
+        if (target != null) {
+            for (Scored s : options) if (s.matches()) return s;
+        }
+        return options.get(0);
+    }
+
+    private List<Scored> attractionOptions(Long userId, Long tripId, StopRef stop, String target) {
+        List<Scored> options = new ArrayList<>();
+        for (var c : attractionEditService.candidates(userId, tripId, stop.stopId()).candidates()) {
+            options.add(new Scored(c.id(), false, c.name(), c.nameKo(), attractionDetail(c.labels(), c.travel(), c.fitsInDay()),
+                    matchesPlace(target, c.name(), c.nameKo(), c.labels(), true), false));
+        }
+        return options;
+    }
+
+    private List<Scored> mealReplaceOptions(Long userId, Long tripId, StopRef stop, String target) {
+        Set<String> genres = target == null || stop.type() == StopType.CAFE ? Set.of()
+                : foodDictionary.findGenres(target, FoodPreferenceType.PREFER);
+        StopCandidatesResponseDto found = genres.isEmpty() ? null : editService.candidates(userId, tripId, stop.stopId(), genres);
+        if (found == null || found.candidates().isEmpty()) found = editService.candidates(userId, tripId, stop.stopId());
+        List<Scored> options = new ArrayList<>();
+        for (var c : found.candidates()) {
+            boolean match = target != null && (!Collections.disjoint(genresOf(c.genre()), genres)
+                    || matchesPlace(target, c.name(), c.nameKo(), c.genreLabels(), false));
+            options.add(new Scored(c.id(), true, c.name(), c.nameKo(),
+                    mealDetail(c.genre(), c.rating(), c.travel(), c.budgetRelaxed(), c.closedOnVisitDay()), match,
+                    c.closedOnVisitDay()));
+        }
+        options.sort(Comparator.comparing(Scored::closed));
+        return options;
+    }
+
+    /** 여러 변경 적용: 하나씩 지금 일정에서 항목을 다시 찾아 적용한다. 중간에 막히면 거기서 멈추고 알려 준다 */
+    private Outcome applyBatch(Long userId, Long tripId, Snapshot snapshot, PendingEdit pending) {
+        if (pending.version() != snapshot.version()) {
+            return Outcome.reply("그 사이에 일정이 바뀌어서 이 변경은 적용하지 않았어요. 다시 말씀해 주세요.");
+        }
+        List<String> done = new ArrayList<>();
+        ItineraryResponseDto last = null;
+        String failed = null;
+        for (PendingEdit.Item item : pending.items()) {
+            Snapshot now = readTransaction.execute(st -> snapshot(tripId));
+            try {
+                last = applyItem(userId, tripId, now, item);
+                done.add(item.label());
+            } catch (IllegalArgumentException | ConflictException | NotFoundException e) {
+                failed = item.label() + ": " + e.getMessage();
+                break;
+            }
+        }
+        if (last == null) return Outcome.reply("바꾸지 못했어요. " + failed);
+        ItineraryResponseDto named = koreanNames.fill(last);
+        StringBuilder sb = new StringBuilder("바꿨어요. 시간도 다시 계산했어요.\n");
+        done.forEach(d -> sb.append("- ").append(d).append('\n'));
+        if (failed != null) sb.append("이건 바꾸지 못했어요: ").append(failed).append('\n');
+        sb.append("되돌리려면 \"방금 거 취소\"라고 말씀해 주세요.");
+        log.info("[ChatEdit] 여러 변경 적용 tripId={} {}건 → 버전 {}", tripId, done.size(), named.version());
+        return Outcome.applied(sb.toString().strip(), named, snapshot.version());
+    }
+
+    /** 변경 하나를 지금 일정에 적용 (항목을 종류:id 로 다시 찾는다) */
+    private ItineraryResponseDto applyItem(Long userId, Long tripId, Snapshot now, PendingEdit.Item item) {
+        StopRef stop = item.key() == null ? null : now.find(item.day(), item.key());
+        if (item.key() != null && stop == null) throw new NotFoundException("일정에서 그 항목을 찾지 못했어요.");
+        return switch (item.kind()) {
+            case PendingEdit.DELETE -> stopEditService.deleteStop(userId, tripId, stop.stopId());
+            case PendingEdit.REPLACE_MEAL -> editService.replace(userId, tripId, stop.stopId(), item.optionId());
+            case PendingEdit.REPLACE_ATTRACTION -> attractionEditService.replace(userId, tripId, stop.stopId(), item.optionId());
+            case PendingEdit.MOVE -> {
+                List<StopRef> order = new ArrayList<>(now.day(item.day()).stops());
+                order.remove(stop);
+                StopRef after = "START".equals(item.afterKey()) ? null : now.find(item.day(), item.afterKey());
+                if (!"START".equals(item.afterKey()) && after == null) throw new NotFoundException("옮길 자리를 찾지 못했어요.");
+                order.add(after == null ? 0 : order.indexOf(after) + 1, stop);
+                yield stopEditService.reorder(userId, tripId, item.day(), order.stream().map(StopRef::stopId).toList(),
+                        now.version());
+            }
+            case PendingEdit.MOVE_DAY -> {
+                DayView target = now.day(item.toDay());
+                int position = positionIn(now, target, item.toDay(), item.afterKey(), stop.type());
+                yield stopEditService.moveStop(userId, tripId, stop.stopId(), item.toDay(), position, now.version());
+            }
+            case PendingEdit.ADD -> {
+                DayView view = now.day(item.day());
+                yield stopEditService.addAttraction(userId, tripId, item.day(), item.optionId(),
+                        positionIn(now, view, item.day(), item.afterKey(), StopType.ATTRACTION), now.version());
+            }
+            case PendingEdit.ADD_MEAL -> {
+                DayView view = now.day(item.day());
+                StopType type = slotOf(item.stopType());
+                yield stopEditService.addPlace(userId, tripId, item.day(), placeRequest(item.optionId(), type,
+                        positionIn(now, view, item.day(), item.afterKey(), type), now.version()));
+            }
+            default -> throw new BadRequestException("알 수 없는 변경이에요.");
+        };
+    }
+
+    private static int positionIn(Snapshot now, DayView view, int day, String afterKey, StopType type) {
+        if (view == null) throw new NotFoundException("그 날을 찾지 못했어요.");
+        if ("START".equals(afterKey)) return 0;
+        StopRef after = afterKey == null ? null : now.find(day, afterKey);
+        if (after != null) return after.index() + 1;
+        return type == StopType.ATTRACTION ? view.defaultAddPosition() : view.defaultPosition(type);
+    }
+
+    private static com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto placeRequest(Long id, StopType type,
+                                                                                                int position, int version) {
+        return new com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto("OUR_DATA",
+                type == StopType.CAFE ? "CAFE" : "RESTAURANT", id, null, type.name(), position, null, version);
     }
 
     /** 대기 중인 변경을 기존 수정 서비스로 적용한다. 서비스가 거절하면(400·404·409) 이유를 답으로 */
@@ -409,11 +747,16 @@ public class ItineraryChatEditService {
                         pending.version());
                 case PendingEdit.ADD -> stopEditService.addAttraction(userId, tripId, pending.day(), option.id(),
                         pending.position(), pending.version());
+                case PendingEdit.ADD_MEAL -> stopEditService.addPlace(userId, tripId, pending.day(),
+                        placeRequest(option.id(), slotOf(pending.stopType()), pending.position(), pending.version()));
+                case PendingEdit.MOVE_DAY -> stopEditService.moveStop(userId, tripId, pending.stopId(), pending.day(),
+                        pending.position(), pending.version());
+                case PendingEdit.UNDO -> editService.restore(userId, tripId, pending.restoreTo());
                 default -> throw new BadRequestException("알 수 없는 변경이에요.");
             };
             ItineraryResponseDto named = koreanNames.fill(result);
             log.info("[ChatEdit] 적용 tripId={} {} → 버전 {}", tripId, pending.kind(), named.version());
-            return Outcome.applied(doneMessage(pending, option, named), named);
+            return Outcome.applied(doneMessage(pending, option, named), named, snapshot.version());
         } catch (IllegalArgumentException | ConflictException | NotFoundException e) {
             log.info("[ChatEdit] 적용 거절 tripId={} {}: {}", tripId, pending.kind(), e.getMessage());
             return Outcome.reply("바꾸지 못했어요. " + e.getMessage());
@@ -425,11 +768,15 @@ public class ItineraryChatEditService {
         String what = switch (pending.kind()) {
             case PendingEdit.DELETE -> "DAY" + pending.day() + "에서 '" + pending.before() + "' 항목을 뺐어요.";
             case PendingEdit.MOVE -> "DAY" + pending.day() + " 순서를 바꿨어요.";
-            case PendingEdit.ADD -> "DAY" + pending.day() + "에 " + nameOnly(option.label()) + " 항목을 넣었어요.";
+            case PendingEdit.ADD, PendingEdit.ADD_MEAL -> "DAY" + pending.day() + "에 " + nameOnly(option.label()) + " 항목을 넣었어요.";
+            case PendingEdit.MOVE_DAY -> "'" + pending.before() + "'을(를) DAY" + pending.fromDay() + "에서 DAY"
+                    + pending.day() + "로 옮겼어요.";
+            case PendingEdit.UNDO -> "버전 " + pending.restoreTo() + " 일정으로 되돌렸어요.";
             default -> "DAY" + pending.day() + " 항목을 바꿨어요: "
                     + (pending.before() == null ? "" : pending.before() + " → ") + nameOnly(option.label()) + ".";
         };
-        StringBuilder sb = new StringBuilder(what).append(" 시간도 다시 계산했어요.");
+        StringBuilder sb = new StringBuilder(what).append(PendingEdit.UNDO.equals(pending.kind()) ? "" : " 시간도 다시 계산했어요.");
+        if (pending.day() == null) return sb.toString();
         result.days().stream().filter(d -> d.dayNumber() == pending.day()).findFirst()
                 .filter(d -> !d.warnings().isEmpty())
                 .ifPresent(d -> sb.append("\n참고: ").append(d.warnings().get(0)));
@@ -446,7 +793,8 @@ public class ItineraryChatEditService {
                 .trip(trip).role(ChatRole.USER).content(content).build());
         ChatMessage assistantMessage = chatMessageRepository.save(ChatMessage.builder()
                 .trip(trip).role(ChatRole.ASSISTANT).content(outcome.reply())
-                .pendingEdit(outcome.pending() == null ? null : jsonMapper.writeValueAsString(outcome.pending()))
+                .pendingEdit(outcome.pending() != null ? jsonMapper.writeValueAsString(outcome.pending())
+                        : outcome.marker() != null ? jsonMapper.writeValueAsString(outcome.marker()) : null)
                 .build());
         return new ChatReplyResponseDto(ChatMessageResponseDto.from(userMessage),
                 ChatMessageResponseDto.from(assistantMessage), false, false, trip.getStatus(),
@@ -482,7 +830,11 @@ public class ItineraryChatEditService {
         PendingEdit pending = null;
         if (!recent.isEmpty() && recent.get(0).getRole() == ChatRole.ASSISTANT && recent.get(0).getPendingEdit() != null) {
             pending = readPending(recent.get(0).getPendingEdit());
+            if (pending != null && !pending.awaiting()) pending = null;   // "방금 바꿈" 표시는 기다리는 변경이 아니다
         }
+        // 되돌리기용: 최근 대화에서 마지막으로 채팅으로 바꾼 표시
+        PendingEdit lastApplied = recent.stream().filter(m -> m.getRole() == ChatRole.ASSISTANT && m.getPendingEdit() != null)
+                .map(m -> readPending(m.getPendingEdit())).filter(p -> p != null && !p.awaiting()).findFirst().orElse(null);
         if (pending != null) {
             sb.append("\n[대기 중인 변경]\n").append(recent.get(0).getContent()).append('\n');
         }
@@ -491,7 +843,9 @@ public class ItineraryChatEditService {
         sb.append("\n[최근 대화]\n");
         lastFew.forEach(m -> sb.append(m.getRole() == ChatRole.USER ? "사용자: " : "AI: ")
                 .append(m.getContent().replace("<<<", "").replace(">>>", "")).append('\n'));
-        return new Snapshot(latest.getVersionNo(), days, refs, sb.toString(), pending);
+        boolean manual = latest.getTrip() != null && latest.getTrip().isManual();
+        return new Snapshot(latest.getVersionNo(), days, refs, sb.toString(), pending, lastApplied,
+                latest.getChangeNote(), manual);
     }
 
     /** 일정 항목 → AI 에 보여 줄 참조(D1-2 등)와 이름·종류 */
@@ -499,17 +853,18 @@ public class ItineraryChatEditService {
         String ref = "D" + dayNumber + "-" + (index + 1);
         if (stop.isGooglePlace()) {
             return new StopRef(ref, stop.getId(), dayNumber, index, stop.getType(),
-                    display(stop.getPlaceNameKo(), stop.getPlaceName()), stop.getPlaceCategory() == null ? "" : stop.getPlaceCategory());
+                    display(stop.getPlaceNameKo(), stop.getPlaceName()), stop.getPlaceCategory() == null ? "" : stop.getPlaceCategory(),
+                    "G:" + stop.getPlaceId());
         }
         if (stop.getType() == StopType.ATTRACTION) {
             var a = stop.getAttraction();
             return new StopRef(ref, stop.getId(), dayNumber, index, stop.getType(), display(a.getNameKo(), a.getName()),
-                    String.join(", ", typeLabels.toVisibleLabels(a.typesOrKind())));
+                    String.join(", ", typeLabels.toVisibleLabels(a.typesOrKind())), "A:" + a.getId());
         }
         var r = stop.getRestaurant();
         String genre = GenreLabels.joined(r.genreOrBrand());
         return new StopRef(ref, stop.getId(), dayNumber, index, stop.getType(), display(r.getNameKo(), r.getName()),
-                genre == null ? "" : genre);
+                genre == null ? "" : genre, "R:" + r.getId());
     }
 
     /** 메시지에 저장된 대기 중인 변경(JSON) 읽기 (못 읽으면 null) */
@@ -643,7 +998,8 @@ public class ItineraryChatEditService {
 
     // ===================== 내부 자료 =====================
 
-    record StopRef(String ref, Long stopId, int day, int index, StopType type, String name, String detail) {
+    /** @param key 항목을 버전이 바뀌어도 가리키는 이름 (A:관광지 id · R:식당 id · G:구글 장소 id) */
+    record StopRef(String ref, Long stopId, int day, int index, StopType type, String name, String detail, String key) {
         /** 항목 종류 → 한국어 (점심·저녁·카페·관광지) */
         String kindLabel() {
             return switch (type) {
@@ -656,6 +1012,18 @@ public class ItineraryChatEditService {
     }
 
     record DayView(int day, List<StopRef> stops) {
+        /** 점심·저녁·카페를 넣을 기본 자리: 점심 = 첫 관광지 뒤, 카페 = 저녁 앞(없으면 끝), 저녁 = 끝 (11-29) */
+        int defaultPosition(StopType type) {
+            return switch (type) {
+                case LUNCH -> {
+                    for (int i = 0; i < stops.size(); i++) if (stops.get(i).type() == StopType.ATTRACTION) yield i + 1;
+                    yield 0;
+                }
+                case CAFE -> defaultAddPosition();
+                default -> stops.size();
+            };
+        }
+
         /** 넣을 자리를 말하지 않으면 저녁 앞 (저녁이 없으면 맨 끝) */
         int defaultAddPosition() {
             for (int i = 0; i < stops.size(); i++) {
@@ -665,7 +1033,24 @@ public class ItineraryChatEditService {
         }
     }
 
-    record Snapshot(int version, List<DayView> days, Map<String, StopRef> refs, String text, PendingEdit pending) {
+    /**
+     * @param lastApplied 최근 대화에서 마지막으로 채팅으로 바꾼 표시 (되돌리기용, 없으면 null)
+     * @param changeNote  지금 버전의 변경 메모
+     * @param manual      직접 짜기 여행 (하루 마지막 항목도 빼기·옮기기 가능)
+     */
+    record Snapshot(int version, List<DayView> days, Map<String, StopRef> refs, String text, PendingEdit pending,
+                    PendingEdit lastApplied, String changeNote, boolean manual) {
+
+        Snapshot(int version, List<DayView> days, Map<String, StopRef> refs, String text, PendingEdit pending) {
+            this(version, days, refs, text, pending, null, null, false);
+        }
+
+        /** 그날 key 인 항목 */
+        StopRef find(int day, String key) {
+            DayView d = day(day);
+            return d == null || key == null ? null : d.stops().stream().filter(s -> key.equals(s.key())).findFirst().orElse(null);
+        }
+
         /** n일차 (없으면 null) */
         DayView day(int number) {
             return days.stream().filter(d -> d.day() == number).findFirst().orElse(null);
@@ -693,20 +1078,27 @@ public class ItineraryChatEditService {
         }).toList();
     }
 
-    record Outcome(String reply, PendingEdit pending, ItineraryResponseDto itinerary) {
+    /** @param marker 적용했을 때 "방금 채팅으로 바꿈" 표시 (되돌리기용, 메시지에 저장) */
+    record Outcome(String reply, PendingEdit pending, ItineraryResponseDto itinerary, PendingEdit marker) {
         /** 답만 (변경 없음) */
         static Outcome reply(String reply) {
-            return new Outcome(reply, null, null);
+            return new Outcome(reply, null, null, null);
         }
 
         /** 답 + 확인을 기다리는 변경 */
         static Outcome reply(String reply, PendingEdit pending) {
-            return new Outcome(reply, pending, null);
+            return new Outcome(reply, pending, null, null);
         }
 
         /** 변경을 적용했다 (새 일정 포함) */
         static Outcome applied(String reply, ItineraryResponseDto itinerary) {
-            return new Outcome(reply, null, itinerary);
+            return new Outcome(reply, null, itinerary, null);
+        }
+
+        /** 변경을 적용했다 + 되돌릴 버전 표시 */
+        static Outcome applied(String reply, ItineraryResponseDto itinerary, int fromVersion) {
+            return new Outcome(reply, null, itinerary, new PendingEdit(PendingEdit.APPLIED, itinerary.version(), null,
+                    null, null, null, List.of(), null, null, null, fromVersion, null));
         }
     }
 }

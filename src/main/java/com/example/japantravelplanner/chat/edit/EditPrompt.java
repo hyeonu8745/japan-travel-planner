@@ -16,7 +16,10 @@ final class EditPrompt {
     }
 
     static final List<String> INTENTS = List.of(
-            "REPLACE", "DELETE", "MOVE", "ADD", "CONFIRM", "CANCEL", "CHOOSE", "OTHER");
+            "REPLACE", "DELETE", "MOVE", "ADD", "UNDO", "CONFIRM", "CANCEL", "CHOOSE", "OTHER");
+
+    static final List<String> SLOTS = List.of("ATTRACTION", "LUNCH", "DINNER", "CAFE");
+    static final List<String> STEP_INTENTS = List.of("REPLACE", "DELETE", "MOVE", "ADD");
 
     static final String INSTRUCTIONS = """
             너는 일본 여행 일정 서비스 TabiMate의 '일정 수정' 담당 AI다.
@@ -27,18 +30,23 @@ final class EditPrompt {
             - [현재 일정]의 각 항목 앞의 D2-3 같은 표시는 '2일차 세 번째 항목'이다. stop_ref, after_ref에는 이 표시를 그대로 쓴다.
 
             [intent]
-            - REPLACE: 항목 하나를 다른 곳으로 바꾸기. stop_ref = 바꿀 항목, target = 원하는 것(예: "스시", "조용한 정원", "도쿄타워"). 특별히 원하는 게 없으면 target은 null.
+            - REPLACE: 항목 하나를 다른 곳으로 바꾸기 (관광지·점심·저녁·카페 모두). stop_ref = 바꿀 항목, target = 원하는 것(예: "스시", "조용한 정원", "도쿄타워", "디저트"). 특별히 원하는 게 없으면 target은 null.
             - DELETE: 항목 하나를 빼기. stop_ref = 뺄 항목.
-            - MOVE: 같은 날 안에서 항목 순서 바꾸기. stop_ref = 옮길 항목, after_ref = 이 항목 바로 뒤로 (맨 앞이면 "START").
-            - ADD: 관광지 하나 넣기. day = 날짜 번호, target = 원하는 것, after_ref = 이 항목 뒤에 (모르면 null).
+            - MOVE: 항목 옮기기. stop_ref = 옮길 항목.
+              같은 날 안이면 after_ref = 이 항목 바로 뒤로 (맨 앞이면 "START"), day = null.
+              다른 날로 옮기면 day = 옮길 날 번호, after_ref = 그날의 이 항목 뒤로 (맨 앞이면 "START", 모르면 null).
+            - ADD: 하나 넣기. day = 날짜 번호, slot = 넣을 것(ATTRACTION 관광지 · LUNCH 점심 · DINNER 저녁 · CAFE 카페, 관광지면 ATTRACTION),
+              target = 원하는 것(예: "정원", "라멘", "디저트 카페", 없으면 null), after_ref = 이 항목 뒤에 (모르면 null).
+            - UNDO: 방금 바꾼 것을 되돌리기 ("방금 거 취소해줘", "아까대로 돌려줘", "원래대로").
             - CONFIRM: [대기 중인 변경]에 대해 "네", "좋아요", "그렇게 해줘", "거기에 넣어줘", "그걸로 바꿔줘"처럼 동의.
               [대기 중인 변경]이 있고 사용자가 새로운 장소·날짜·음식을 말하지 않고 그 변경을 하라고만 하면 REPLACE·ADD를 다시 만들지 말고 CONFIRM으로 한다.
             - CANCEL: [대기 중인 변경]을 하지 말라는 말, 또는 "됐어요", "그대로 둘게요".
             - CHOOSE: [대기 중인 변경]의 선택지 중 하나를 고름. choice_index = 1부터 시작하는 번호.
-            - OTHER: 일정 수정이 아닌 말, 또는 할 수 없는 요청(날짜를 넘어 옮기기, 날짜·숙소·예산 바꾸기, 되돌리기 등).
+            - OTHER: 일정 수정이 아닌 말, 또는 할 수 없는 요청(여행 날짜·숙소·예산 바꾸기 등).
 
             [규칙]
-            - 한 번에 명령 하나만 만든다. 여러 가지를 한꺼번에 말하면 첫 번째 것만 명령으로 만들고, reply에서 나머지는 이어서 말해 달라고 한다.
+            - 한 메시지에 여러 변경(REPLACE·DELETE·MOVE·ADD)을 말하면 첫 번째를 기본 칸에, 나머지를 more에 말한 순서대로 넣는다 (최대 4개).
+              하나뿐이면 more는 빈 배열. CONFIRM·CANCEL·CHOOSE·UNDO·OTHER는 more에 넣지 않는다.
             - "점심", "저녁", "두 번째 관광지", 장소 이름처럼 항목을 가리키는 말은 [현재 일정]에서 찾아 stop_ref로 바꾼다.
             - "그거", "거기"는 [최근 대화]를 보고 무엇인지 정한다.
             - 어느 항목인지, 어느 날인지 정할 수 없으면 clarify_question에 짧은 질문을 하나 쓰고 intent는 OTHER로 둔다. 짐작해서 명령을 만들지 않는다.
@@ -49,6 +57,13 @@ final class EditPrompt {
             - 한국어 존댓말(~요 체)로 쓴다.
             """;
 
+    /** enum 에 null 도 (strict 모드에서 비울 수 있는 칸) */
+    private static List<Object> nullable(List<String> values) {
+        List<Object> list = new ArrayList<>(values);
+        list.add(null);
+        return list;
+    }
+
     /** 명령 응답의 JSON 스키마 (strict) */
     static Map<String, Object> format() {
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -57,9 +72,24 @@ final class EditPrompt {
         properties.put("after_ref", Map.of("type", List.of("string", "null")));
         properties.put("day", Map.of("type", List.of("integer", "null")));
         properties.put("target", Map.of("type", List.of("string", "null")));
+        properties.put("slot", Map.of("type", List.of("string", "null"), "enum", nullable(SLOTS)));
         properties.put("choice_index", Map.of("type", List.of("integer", "null")));
         properties.put("clarify_question", Map.of("type", List.of("string", "null")));
         properties.put("reply", Map.of("type", "string"));
+
+        Map<String, Object> step = new LinkedHashMap<>();
+        step.put("intent", Map.of("type", "string", "enum", STEP_INTENTS));
+        step.put("stop_ref", Map.of("type", List.of("string", "null")));
+        step.put("after_ref", Map.of("type", List.of("string", "null")));
+        step.put("day", Map.of("type", List.of("integer", "null")));
+        step.put("target", Map.of("type", List.of("string", "null")));
+        step.put("slot", Map.of("type", List.of("string", "null"), "enum", nullable(SLOTS)));
+        Map<String, Object> stepSchema = new LinkedHashMap<>();
+        stepSchema.put("type", "object");
+        stepSchema.put("properties", step);
+        stepSchema.put("required", new ArrayList<>(step.keySet()));
+        stepSchema.put("additionalProperties", false);
+        properties.put("more", Map.of("type", "array", "items", stepSchema));
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");

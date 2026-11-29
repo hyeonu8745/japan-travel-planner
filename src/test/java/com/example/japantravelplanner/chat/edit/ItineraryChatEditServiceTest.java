@@ -223,7 +223,7 @@ class ItineraryChatEditServiceTest {
         assertThat(reply.itinerary()).isSameAs(edited);
         assertThat(reply.awaitingConfirmation()).isFalse();
         assertThat(reply.assistantMessage().content()).startsWith("DAY1 항목을 바꿨어요: 麺屋 → 鮨いしかわ.");
-        assertThat(lastAssistant().getPendingEdit()).isNull();
+        assertThat(lastAssistant().getPendingEdit()).contains("\"kind\":\"APPLIED\"");   // 되돌리기 표시만 (11-29)
     }
 
     @Test
@@ -504,19 +504,19 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
-    void 카페를_바꿔달라면_오류가_아니라_빼는_방법을_안내하고_대화로_남긴다() {
+    void 카페도_채팅으로_바꾼다() {
         Itinerary withCafe = itinerary(3);
         ItineraryDay day = withCafe.getDays().get(0);
         day.addStop(stop(105, 5, StopType.CAFE, null, Restaurant.builder().id(13L).name("喫茶店").genre("喫茶店").build()));
         when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(withCafe));
-        aiSays(command("REPLACE", "D1-5", null, null, "디저트 카페"));
+        aiSays(command("REPLACE", "D1-5", null, null, null));
+        when(editService.candidates(USER_ID, TRIP_ID, 105L)).thenReturn(new StopCandidatesResponseDto(105L, StopType.CAFE, 2500,
+                List.of(meal(31, "珈琲館", "カフェ", 3.6))));
 
         ChatReplyResponseDto reply = service.handle(USER_ID, TRIP_ID, "1일차 카페 다른 데로 바꿔줘");
 
-        assertThat(reply.assistantMessage().content()).isEqualTo(ItineraryChatEditService.CAFE_GUIDE.formatted(1));
-        assertThat(reply.awaitingConfirmation()).isFalse();
-        verify(editService, never()).candidates(any(), any(), any());
-        verify(chatMessageRepository, times(2)).save(any());
+        assertThat(reply.assistantMessage().content()).contains("珈琲館");
+        assertThat(reply.awaitingConfirmation()).isTrue();
     }
 
     @Test
@@ -530,5 +530,149 @@ class ItineraryChatEditServiceTest {
         assertThat(reply.assistantMessage().content()).isEqualTo("식당(점심·저녁) 항목만 바꿀 수 있어요.");
         assertThat(reply.userMessage().content()).isEqualTo("1일차 저녁 바꿔줘");
         verify(chatMessageRepository, times(2)).save(any());
+    }
+
+    // ── 11-29 넓힌 것: 다른 날로 옮기기·끼니 넣기·되돌리기·여러 변경 ──
+
+    private static Itinerary twoDays(int version) {
+        Itinerary itinerary = itinerary(version);
+        ItineraryDay day2 = ItineraryDay.create(2, LocalDate.of(2026, 10, 21), TripZone.ASAKUSA_UENO,
+                null, null, null, List.of(), List.of());
+        day2.addStop(stop(201, 1, StopType.ATTRACTION, Attraction.builder().id(3L).name("東京スカイツリー").nameKo("스카이트리")
+                .types("tourist_attraction").build(), null));
+        day2.addStop(stop(202, 2, StopType.DINNER, null, Restaurant.builder().id(21L).name("寿司").genre("寿司").build()));
+        itinerary.addDay(day2);
+        return itinerary;
+    }
+
+    @Test
+    void 다른_날로_옮기기는_그날_저녁_앞에_넣자고_하고_네라고_하면_옮긴다() {
+        when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(twoDays(3)));
+        aiSays(command("MOVE", "D1-1", null, 2, null));
+        when(stopEditService.moveStop(USER_ID, TRIP_ID, 101L, 2, 1, 3)).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "센소지 2일차로 옮겨줘");
+        assertThat(ask.assistantMessage().content()).isEqualTo(
+                "'센소지'을(를) DAY1에서 DAY2 '스카이트리' 다음으로 옮길까요? 두 날 모두 시간을 다시 계산해요.");
+        remember(lastAssistant());
+
+        ChatReplyResponseDto done = service.handle(USER_ID, TRIP_ID, "네");
+        assertThat(done.assistantMessage().content()).startsWith("'센소지'을(를) DAY1에서 DAY2로 옮겼어요.");
+        verify(stopEditService).moveStop(USER_ID, TRIP_ID, 101L, 2, 1, 3);
+    }
+
+    @Test
+    void 카페를_넣어달라면_그_자리_근처_추천에서_고르게_하고_식당_넣기로_적용한다() {
+        aiSays("""
+                {"intent":"ADD","stop_ref":null,"after_ref":null,"day":1,"target":null,"slot":"CAFE","choice_index":null,
+                 "clarify_question":null,"reply":"","more":[]}""");
+        when(editService.suggestions(USER_ID, TRIP_ID, 1, StopType.CAFE, 3)).thenReturn(new StopCandidatesResponseDto(null,
+                StopType.CAFE, 2500, List.of(meal(31, "珈琲館", "カフェ", 3.6))));
+        when(stopEditService.addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), any())).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차 저녁 전에 카페 하나 넣어줘");
+        assertThat(ask.assistantMessage().content()).startsWith("DAY1에 넣을 카페");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "네");
+
+        ArgumentCaptor<com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto> req =
+                ArgumentCaptor.forClass(com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto.class);
+        verify(stopEditService).addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), req.capture());
+        assertThat(req.getValue().kind()).isEqualTo("CAFE");
+        assertThat(req.getValue().stopType()).isEqualTo("CAFE");
+        assertThat(req.getValue().id()).isEqualTo(31L);
+        assertThat(req.getValue().position()).isEqualTo(3);   // 저녁 앞
+    }
+
+    @Test
+    void 점심이_이미_있는데_점심을_넣어달라면_그_점심을_바꾸자고_한다() {
+        aiSays("""
+                {"intent":"ADD","stop_ref":null,"after_ref":null,"day":1,"target":"라멘","slot":"LUNCH","choice_index":null,
+                 "clarify_question":null,"reply":"","more":[]}""");
+        when(editService.candidates(eq(USER_ID), eq(TRIP_ID), eq(102L), anySet())).thenReturn(new StopCandidatesResponseDto(102L,
+                StopType.LUNCH, 3000, List.of(meal(41, "一蘭", "ラーメン", 3.5))));
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차 점심 라멘집 넣어줘");
+
+        assertThat(ask.assistantMessage().content()).contains("とんかつ まい泉 → ").contains("一蘭");
+    }
+
+    @Test
+    void 방금_거_취소는_AI_없이_알아듣고_채팅으로_바꾼_것_전으로_되돌린다() {
+        assertThat(ItineraryChatEditService.quickCommand("방금 거 취소해줘", null).intent()).isEqualTo("UNDO");
+        assertThat(ItineraryChatEditService.quickCommand("원래대로 해줘", null).intent()).isEqualTo("UNDO");
+        assertThat(ItineraryChatEditService.quickCommand("되돌려 줘", null).intent()).isEqualTo("UNDO");
+        assertThat(ItineraryChatEditService.quickCommand("2일차 저녁 취소하고 스시로", null)).isNull();
+
+        // 채팅으로 버전 1 → 3 으로 바꿨다는 표시 (여러 변경)
+        ChatMessage applied = ChatMessage.builder().trip(trip).role(ChatRole.ASSISTANT).content("바꿨어요.")
+                .pendingEdit("{\"kind\":\"APPLIED\",\"version\":3,\"restoreTo\":1,\"options\":[]}").build();
+        remember(applied);
+        when(editService.restore(USER_ID, TRIP_ID, 1)).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "방금 거 취소");
+        assertThat(ask.assistantMessage().content()).startsWith("방금 채팅으로 바꾼 것을 되돌려 버전 1 일정으로");
+        assertThat(ask.awaitingConfirmation()).isTrue();
+        remember(lastAssistant());
+        ChatReplyResponseDto done = service.handle(USER_ID, TRIP_ID, "네");
+        assertThat(done.assistantMessage().content()).isEqualTo("버전 1 일정으로 되돌렸어요.");
+        verify(editService).restore(USER_ID, TRIP_ID, 1);
+        verifyNoInteractions(openAiClient);
+    }
+
+    @Test
+    void 채팅으로_바꾼_뒤에는_되돌리기_표시가_남고_기다리는_변경으로_보지_않는다() {
+        PendingEdit pending = new PendingEdit(PendingEdit.DELETE, 3, 101L, 1, null, null, List.of(), "센소지");
+        remember(ChatMessage.builder().trip(trip).role(ChatRole.ASSISTANT).content("뺄까요?")
+                .pendingEdit(jsonMapper.writeValueAsString(pending)).build());
+        when(stopEditService.deleteStop(USER_ID, TRIP_ID, 101L)).thenReturn(edited);
+
+        ChatReplyResponseDto done = service.handle(USER_ID, TRIP_ID, "네");
+
+        assertThat(done.awaitingConfirmation()).isFalse();
+        PendingEdit marker = jsonMapper.readValue(lastAssistant().getPendingEdit(), PendingEdit.class);
+        assertThat(marker.kind()).isEqualTo(PendingEdit.APPLIED);
+        assertThat(marker.version()).isEqualTo(4);
+        assertThat(marker.restoreTo()).isEqualTo(3);
+        remember(lastAssistant());
+        // 표시는 기다리는 변경이 아니라서 AI 에게 보이는 [대기 중인 변경]이 없다
+        aiSays(command("CONFIRM", null, null, null, null));
+        assertThat(service.handle(USER_ID, TRIP_ID, "네").assistantMessage().content()).startsWith("지금 확인할 변경이 없어요.");
+        verify(openAiClient).generateJson(any(), anyString(), argThat(input -> !input.contains("[대기 중인 변경]")),
+                anyMap(), anyInt(), anyDouble());
+    }
+
+    @Test
+    void 여러_변경을_한_번에_말하면_목록으로_확인받고_순서대로_적용한다() {
+        when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(twoDays(3)));
+        aiSays("""
+                {"intent":"REPLACE","stop_ref":"D1-4","after_ref":null,"day":null,"target":"스시","slot":null,
+                 "choice_index":null,"clarify_question":null,"reply":"",
+                 "more":[{"intent":"DELETE","stop_ref":"D1-3","after_ref":null,"day":null,"target":null,"slot":null},
+                         {"intent":"MOVE","stop_ref":"D1-1","after_ref":null,"day":2,"target":null,"slot":null},
+                         {"intent":"DELETE","stop_ref":"D9-9","after_ref":null,"day":null,"target":null,"slot":null}]}""");
+        when(editService.candidates(eq(USER_ID), eq(TRIP_ID), eq(104L), anySet())).thenReturn(new StopCandidatesResponseDto(104L,
+                StopType.DINNER, 5000, List.of(meal(51, "すし処", "寿司", 3.7))));
+        when(editService.replace(USER_ID, TRIP_ID, 104L, 51L)).thenReturn(edited);
+        when(stopEditService.deleteStop(USER_ID, TRIP_ID, 103L)).thenReturn(edited);
+        when(stopEditService.moveStop(eq(USER_ID), eq(TRIP_ID), eq(101L), eq(2), anyInt(), any())).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차 저녁 스시로, 우에노 공원 빼고, 센소지는 2일차로");
+
+        String text = ask.assistantMessage().content();
+        assertThat(text).startsWith("이렇게 한 번에 바꿀까요?");
+        assertThat(text).contains("1. DAY1 저녁: 麺屋 → すし処").contains("2. DAY1 '上野恩賜公園' 빼기")
+                .contains("3. '센소지' DAY1 → DAY2").contains("찾지 못해 뺐어요: D9-9 빼기");
+        remember(lastAssistant());
+
+        ChatReplyResponseDto done = service.handle(USER_ID, TRIP_ID, "네");
+
+        assertThat(done.assistantMessage().content()).startsWith("바꿨어요.").contains("방금 거 취소");
+        var order = inOrder(editService, stopEditService);
+        order.verify(editService).replace(USER_ID, TRIP_ID, 104L, 51L);
+        order.verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 103L);
+        order.verify(stopEditService).moveStop(eq(USER_ID), eq(TRIP_ID), eq(101L), eq(2), anyInt(), any());
+        PendingEdit marker = jsonMapper.readValue(lastAssistant().getPendingEdit(), PendingEdit.class);
+        assertThat(marker.restoreTo()).isEqualTo(3);   // 되돌리면 여러 변경 전으로
     }
 }
