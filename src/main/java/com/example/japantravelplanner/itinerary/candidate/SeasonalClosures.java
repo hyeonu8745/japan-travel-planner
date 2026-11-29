@@ -97,6 +97,13 @@ public final class SeasonalClosures {
             "^(" + OSM_DAY + "(?:\\s*-\\s*" + OSM_DAY + ")?(?:\\s*,\\s*" + OSM_DAY + "(?:\\s*-\\s*" + OSM_DAY + ")?)*)\\s+(?:off|closed)$");
     private static final List<String> OSM_DAYS = List.of("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su");
 
+    /** OSM 요일 휴무 → "MON,TUE" (장소 찾기 목록용, 없으면 null) */
+    public static String closedDaysOsmText(String openingHours) {
+        var days = closedDaysOsm(openingHours);
+        if (days.isEmpty()) return null;
+        return days.stream().sorted().map(d -> d.name().substring(0, 3)).collect(java.util.stream.Collectors.joining(","));
+    }
+
     /** OSM "Mo off; Tu-Su 09:30-17:00", "Mo-We off", "Sa-Su off" → 닫는 요일 (PH 는 건너뜀) */
     static java.util.Set<DayOfWeek> closedDaysOsm(String openingHours) {
         java.util.Set<DayOfWeek> days = java.util.EnumSet.noneOf(DayOfWeek.class);

@@ -195,6 +195,72 @@ public class GooglePlacesClient {
         }
     }
 
+    /** 구글 지도 링크로 넣는 장소 확인용 (11-29, Places Pro 등급: 이름·주소·좌표·종류·영업 상태) */
+    static final String BASIC_FIELD_MASK = "id,displayName,formattedAddress,location,types,primaryType,businessStatus,googleMapsUri";
+
+    /** 링크의 장소 id → 확인에 필요한 기본 정보 (일본어 이름: 민감 장소·우리 데이터와 비교). 없는 장소면 빈 값 */
+    public Optional<BasicPlace> basics(String placeId) {
+        try {
+            BasicPlace place = restClient.get()
+                    .uri(builder -> builder.path("/places/{placeId}").queryParam("languageCode", SEARCH_LANGUAGE).build(placeId))
+                    .header("X-Goog-Api-Key", properties.getApiKey())
+                    .header("X-Goog-FieldMask", BASIC_FIELD_MASK)
+                    .retrieve()
+                    .body(BasicPlace.class);
+            log.info("[Places] 링크 장소 확인 placeId={}", placeId);
+            return Optional.ofNullable(place);
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 404 || e.getStatusCode().value() == 400) return Optional.empty();
+            log.error("[Places] 링크 장소 실패 status={} body={}", e.getStatusCode().value(), e.getResponseBodyAsString());
+            throw new ExternalApiException("장소 정보를 불러오지 못했어요. 잠시 후 다시 시도해주세요.", e);
+        } catch (RestClientException e) {
+            log.error("[Places] 링크 장소 연결 실패: {}", e.getClass().getSimpleName());
+            throw new ExternalApiException("장소 정보를 불러오지 못했어요. 잠시 후 다시 시도해주세요.", e);
+        }
+    }
+
+    /** 링크에 장소 id 가 없을 때: 이름(+좌표 근처 300m)으로 한 곳 찾기 */
+    public Optional<BasicPlace> findBasic(String name, Double lat, Double lng) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of(
+                "textQuery", name, "languageCode", SEARCH_LANGUAGE, "regionCode", "JP", "pageSize", 1));
+        if (lat != null && lng != null) {
+            body.put("locationBias", Map.of("circle", Map.of(
+                    "center", Map.of("latitude", lat, "longitude", lng), "radius", 300.0)));
+        }
+        try {
+            BasicSearch response = restClient.post()
+                    .uri("/places:searchText")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("X-Goog-Api-Key", properties.getApiKey())
+                    .header("X-Goog-FieldMask", java.util.Arrays.stream(BASIC_FIELD_MASK.split(","))
+                            .map(f -> "places." + f).collect(java.util.stream.Collectors.joining(",")))
+                    .body(body)
+                    .retrieve()
+                    .body(BasicSearch.class);
+            log.info("[Places] 링크 장소 이름 검색 1건");
+            return response == null || response.places() == null ? Optional.empty() : response.places().stream().findFirst();
+        } catch (RestClientResponseException e) {
+            log.error("[Places] 링크 장소 검색 실패 status={} body={}", e.getStatusCode().value(), e.getResponseBodyAsString());
+            throw new ExternalApiException("장소를 찾지 못했어요. 잠시 후 다시 시도해주세요.", e);
+        } catch (RestClientException e) {
+            log.error("[Places] 링크 장소 검색 연결 실패: {}", e.getClass().getSimpleName());
+            throw new ExternalApiException("장소를 찾지 못했어요. 잠시 후 다시 시도해주세요.", e);
+        }
+    }
+
+    /** 링크로 넣는 장소의 기본 정보. businessStatus: OPERATIONAL, CLOSED_TEMPORARILY, CLOSED_PERMANENTLY */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record BasicPlace(String id, LocalizedText displayName, String formattedAddress, LatLng location,
+                             List<String> types, String primaryType, String businessStatus, String googleMapsUri) {
+        public String nameText() {
+            return displayName == null ? null : displayName.text();
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record BasicSearch(List<BasicPlace> places) {
+    }
+
     // ===== 응답 중 필요한 부분 =====
 
     @JsonIgnoreProperties(ignoreUnknown = true)

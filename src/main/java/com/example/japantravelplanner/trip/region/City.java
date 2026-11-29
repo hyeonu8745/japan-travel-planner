@@ -73,6 +73,11 @@ public enum City {
         return centerLng;
     }
 
+    /** 도시 범위 반경 (km) */
+    public double radiusKm() {
+        return radiusKm;
+    }
+
     /** 도시 범위 안인지 (중심에서 반경 안) */
     public boolean contains(double lat, double lng) {
         return GeoUtils.distanceMeters(centerLat, centerLng, lat, lng) <= radiusKm * 1000;
