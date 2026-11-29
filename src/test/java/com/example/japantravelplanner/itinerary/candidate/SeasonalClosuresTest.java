@@ -49,4 +49,58 @@ class SeasonalClosuresTest {
         assertThat(SeasonalClosures.closedByOpeningHours(null, LocalDate.of(2027, 4, 1))).isFalse();
         assertThat(SeasonalClosures.closedOn(named("清水寺", "Mo-Su 06:00-18:00"), LocalDate.of(2026, 12, 10))).isFalse();
     }
+
+    // ── 요일 휴관 (11-29, 7·8단계 B) ──
+
+    private static Attraction official(String closedDays, String openingHours) {
+        return Attraction.builder().id(2L).name("박물관").openingHours(openingHours)
+                .officialInfo(com.example.japantravelplanner.attraction.entity.OfficialInfo.builder().closedDays(closedDays).build())
+                .build();
+    }
+
+    @Test
+    void OSM_영업시간의_요일_휴무를_읽는다() {
+        assertThat(SeasonalClosures.closedDaysOsm("Mo off; Tu-Su 09:30-17:00; Dec 29-Jan01"))
+                .containsExactly(java.time.DayOfWeek.MONDAY);
+        assertThat(SeasonalClosures.closedDaysOsm("Mo-We off; Th-Su,PH 11:00-17:30"))
+                .containsExactly(java.time.DayOfWeek.MONDAY, java.time.DayOfWeek.TUESDAY, java.time.DayOfWeek.WEDNESDAY);
+        assertThat(SeasonalClosures.closedDaysOsm("Mo-Fr 09:00-16:00; Sa-Su off; PH off"))
+                .containsExactly(java.time.DayOfWeek.SATURDAY, java.time.DayOfWeek.SUNDAY);
+        assertThat(SeasonalClosures.closedDaysOsm("Tu-Su 10:00-16:00; Mo,PH off")).containsExactly(java.time.DayOfWeek.MONDAY);
+        assertThat(SeasonalClosures.closedDaysOsm("Mo-Su 10:00-19:00; Jan 01 off")).isEmpty();   // 날짜 휴무는 따로
+        assertThat(SeasonalClosures.closedDaysOsm(null)).isEmpty();
+    }
+
+    @Test
+    void 공식_휴관일의_요일만_읽고_몇째_주는_보지_않는다() {
+        assertThat(SeasonalClosures.closedDaysOfficial("월요일, 연말연시")).containsExactly(java.time.DayOfWeek.MONDAY);
+        assertThat(SeasonalClosures.closedDaysOfficial("화요일, 수요일"))
+                .containsExactly(java.time.DayOfWeek.TUESDAY, java.time.DayOfWeek.WEDNESDAY);
+        assertThat(SeasonalClosures.closedDaysOfficial("월요일, 금요일 (히가시교엔 기준)"))
+                .containsExactly(java.time.DayOfWeek.MONDAY, java.time.DayOfWeek.FRIDAY);
+        assertThat(SeasonalClosures.closedDaysOfficial("월요일, 3번째 금요일")).containsExactly(java.time.DayOfWeek.MONDAY);
+        assertThat(SeasonalClosures.closedDaysOfficial("둘째 화요일")).isEmpty();
+        assertThat(SeasonalClosures.closedDaysOfficial("무휴")).isEmpty();
+        assertThat(SeasonalClosures.closedDaysOfficial("겨울 폐산 (12월 둘째 일요일 다음 날 ~ 3월 셋째 토요일 전날)")).isEmpty();
+    }
+
+    @Test
+    void 공식_정보가_있으면_그것으로_없으면_OSM으로_판단한다() {
+        LocalDate monday = LocalDate.of(2026, 12, 7);
+        LocalDate tuesday = LocalDate.of(2026, 12, 8);
+        // 공식은 화요일 휴관, OSM 은 월요일 → 공식
+        assertThat(SeasonalClosures.closedOn(official("화요일", "Mo off; Tu-Su 09:00-17:00"), monday)).isFalse();
+        assertThat(SeasonalClosures.closedOn(official("화요일", "Mo off; Tu-Su 09:00-17:00"), tuesday)).isTrue();
+        assertThat(SeasonalClosures.closedOn(named("미술관", "Mo off; Tu-Su 09:00-17:00"), monday)).isTrue();
+        assertThat(SeasonalClosures.closedOn(official("무휴", "Mo off"), monday)).isFalse();
+    }
+
+    @Test
+    void 공식_정보의_연말연시는_12월_29일부터_1월_3일까지() {
+        Attraction museum = official("월요일, 연말연시", null);
+        assertThat(SeasonalClosures.closedOn(museum, LocalDate.of(2026, 12, 29))).isTrue();
+        assertThat(SeasonalClosures.closedOn(museum, LocalDate.of(2027, 1, 3))).isTrue();
+        assertThat(SeasonalClosures.closedOn(museum, LocalDate.of(2027, 1, 5))).isFalse();   // 화요일
+        assertThat(SeasonalClosures.closedOn(museum, LocalDate.of(2026, 12, 28))).isTrue();  // 월요일
+    }
 }

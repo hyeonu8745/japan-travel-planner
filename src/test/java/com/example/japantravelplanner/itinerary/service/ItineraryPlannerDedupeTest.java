@@ -106,4 +106,30 @@ class ItineraryPlannerDedupeTest {
 
         assertThat(ItineraryPlanner.laterPicks(List.of(d1, d2, d3), 1, 2)).containsExactlyInAnyOrder(3L, 4L);
     }
+
+    @Test
+    void 예약이_필요하거나_권장되는_관광지는_그날_안내를_붙인다() {
+        // 11-29: 가나자와 닌자데라는 전화 예약만 가능한데 안내가 없었다
+        var ninja = Attraction.builder().id(1L).name("妙立寺(忍者寺)").nameKo("묘류지(닌자데라)")
+                .officialInfo(com.example.japantravelplanner.attraction.entity.OfficialInfo.builder()
+                        .reservation("필수 (전화 예약만 가능, 1개월 전부터)").build()).build();
+        var tree = Attraction.builder().id(2L).name("東京スカイツリー")
+                .officialInfo(com.example.japantravelplanner.attraction.entity.OfficialInfo.builder()
+                        .reservation("권장 (공식 홈페이지 웹 예매)").build()).build();
+        var shrine = Attraction.builder().id(3L).name("신사")
+                .officialInfo(com.example.japantravelplanner.attraction.entity.OfficialInfo.builder().reservation("불필요").build()).build();
+        var leg = new com.example.japantravelplanner.itinerary.travel.TravelLeg(5, 300,
+                com.example.japantravelplanner.itinerary.travel.LegMode.WALK, false);
+        java.util.function.Function<Attraction, com.example.japantravelplanner.itinerary.planner.ScheduledStop> stop = a ->
+                new com.example.japantravelplanner.itinerary.planner.ScheduledStop(
+                        com.example.japantravelplanner.itinerary.planner.StopType.ATTRACTION,
+                        new ScoredAttraction(a, TripZone.SHINJUKU, 5.0), null,
+                        java.time.LocalTime.of(10, 0), java.time.LocalTime.of(11, 0), 60, 0, leg);
+        var day = new com.example.japantravelplanner.itinerary.planner.ScheduledDay(1, LocalDate.of(2026, 12, 7),
+                TripZone.SHINJUKU, List.of(stop.apply(ninja), stop.apply(tree), stop.apply(shrine)), List.of(), List.of());
+
+        assertThat(ItineraryPlanner.reservationNotes(day)).containsExactly(
+                "묘류지(닌자데라)은(는) 예약이 필요해요: 필수 (전화 예약만 가능, 1개월 전부터)",
+                "東京スカイツリー은(는) 미리 예매하는 게 좋아요: 권장 (공식 홈페이지 웹 예매)");
+    }
 }

@@ -69,6 +69,21 @@ public class DayZonePlanner {
                               Collection<Interest> interests, List<PreferenceConstraint> constraints,
                               double hotelLat, double hotelLng, boolean compact, double rangeMeters,
                               boolean lastDayNearHotel) {
+        List<LocalDate> dates = new ArrayList<>();
+        for (int i = 0; i < days; i++) dates.add(startDate.plusDays(i));
+        return plan(scored, dates, perDay, interests, constraints, hotelLat, hotelLng, compact, rangeMeters, lastDayNearHotel);
+    }
+
+    /**
+     * @param dates 이 지역들로 도는 실제 날짜 (당일치기 날을 뺀 날, 11-29). 그날 닫는 관광지(요일 휴관 등)는 그날 후보에서 빼고,
+     *              대표 관광지가 닫는 요일에 그 지역이 오지 않게 가운데 날끼리 바꾼다
+     */
+    public List<DayZone> plan(List<ScoredAttraction> scored, List<LocalDate> dates, int perDay,
+                              Collection<Interest> interests, List<PreferenceConstraint> constraints,
+                              double hotelLat, double hotelLng, boolean compact, double rangeMeters,
+                              boolean lastDayNearHotel) {
+        int days = dates.size();
+        if (days == 0) return List.of();
         boolean nearHotelLast = lastDayNearHotel && days >= 2;
 
         Map<TripZone, List<ScoredAttraction>> byZone = scored.stream()
@@ -115,6 +130,7 @@ public class DayZonePlanner {
         if (nearHotelLast) {
             dayOrder.add(hotelZone(hotelLat, hotelLng));
         }
+        avoidClosedDays(dayOrder, dates, byZone, perDay, nearHotelLast);
 
         // ④ 날짜마다 후보 (이미 고른 관광지는 제외)
         Set<Long> used = new HashSet<>();
@@ -125,9 +141,11 @@ public class DayZonePlanner {
         for (int i = 0; i < days; i++) {
             TripZone zone = dayOrder.get(i);
             if (nearHotelLast && i == days - 1) {
-                result.add(new DayZone(i + 1, startDate.plusDays(i), zone,
+                LocalDate lastDate = dates.get(i);
+                result.add(new DayZone(i + 1, lastDate, zone,
                         lastDayCandidates(scored, byZone.getOrDefault(zone, List.of()), used, usedBrands,
-                                hotelLat, hotelLng, perDay + props.getExtraCandidates()), null));
+                                hotelLat, hotelLng, perDay + props.getExtraCandidates()).stream()
+                                .filter(c -> !SeasonalClosures.closedOn(c.attraction(), lastDate)).toList(), null));
                 continue;
             }
             TripZone partner = rangeMeters > 0
@@ -143,7 +161,10 @@ public class DayZonePlanner {
                 zonePool.sort(Comparator.comparingDouble(ScoredAttraction::score).reversed());
             }
             Map<String, ScoredAttraction> byBrand = new LinkedHashMap<>();   // 점수 높은 지점 하나만
+            LocalDate date = dates.get(i);
             zonePool.stream()
+                    // 그날 닫는 곳은 그날 후보에서 뺀다 → 쓰지 않았으니 다른 날 후보로 남는다 (11-29)
+                    .filter(c -> !SeasonalClosures.closedOn(c.attraction(), date))
                     .filter(c -> !used.contains(c.attraction().getId()))
                     .filter(c -> !usedBrands.contains(BrandKey.of(c.attraction().getName())))
                     .forEach(c -> byBrand.putIfAbsent(BrandKey.of(c.attraction().getName()), c));
@@ -156,7 +177,7 @@ public class DayZonePlanner {
                 used.add(c.attraction().getId());
                 usedBrands.add(BrandKey.of(c.attraction().getName()));
             });
-            result.add(new DayZone(i + 1, startDate.plusDays(i), zone, candidates, partner));
+            result.add(new DayZone(i + 1, date, zone, candidates, partner));
         }
 
         log.info("[DayZone] 요청 지역 {}, 배정 {}", requested, result.stream()
@@ -248,6 +269,44 @@ public class DayZonePlanner {
         return Arrays.stream(TripZone.values())
                 .min(Comparator.comparingDouble(zone -> zone.distanceTo(hotelLat, hotelLng)))
                 .orElseThrow();
+    }
+
+    /**
+     * 대표 관광지가 닫는 날에 그 지역이 오지 않게 날을 바꾼다 (11-29, 7·8단계 B).
+     * 첫날·마지막 날(숙소 근처 규칙)은 그대로 두고 가운데 날끼리만, 닫는 곳 손해가 줄어드는 동안 두 날씩 바꾼다.
+     * 손해 = 그날 그 지역 상위 perDay 곳 중 닫는 곳의 점수 (꼭 가는 곳은 두 배)
+     */
+    static void avoidClosedDays(List<TripZone> dayOrder, List<LocalDate> dates,
+                                Map<TripZone, List<ScoredAttraction>> byZone, int perDay, boolean nearHotelLast) {
+        int first = 1;
+        int last = dayOrder.size() - 2;   // 마지막 날은 숙소 근처
+        if (last <= first) return;
+        boolean improved = true;
+        while (improved) {
+            improved = false;
+            for (int a = first; a <= last; a++) {
+                for (int b = a + 1; b <= last; b++) {
+                    double before = closedLoss(dayOrder.get(a), dates.get(a), byZone, perDay)
+                            + closedLoss(dayOrder.get(b), dates.get(b), byZone, perDay);
+                    double after = closedLoss(dayOrder.get(b), dates.get(a), byZone, perDay)
+                            + closedLoss(dayOrder.get(a), dates.get(b), byZone, perDay);
+                    if (after + 1e-9 < before) {
+                        java.util.Collections.swap(dayOrder, a, b);
+                        improved = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /** 그날 그 지역 상위 perDay 곳 중 닫는 곳의 점수 합 (꼭 가는 곳 두 배) */
+    static double closedLoss(TripZone zone, LocalDate date, Map<TripZone, List<ScoredAttraction>> byZone, int perDay) {
+        return byZone.getOrDefault(zone, List.of()).stream()
+                .sorted(Comparator.comparingDouble(ScoredAttraction::score).reversed())
+                .limit(perDay)
+                .filter(c -> SeasonalClosures.closedOn(c.attraction(), date))
+                .mapToDouble(c -> Boolean.TRUE.equals(c.attraction().getMustSee()) ? c.score() * 2 : c.score())
+                .sum();
     }
 
     /**

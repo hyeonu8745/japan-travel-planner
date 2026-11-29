@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.MonthDay;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,7 +16,10 @@ import java.util.regex.Pattern;
  * 날짜로 문을 닫는 관광지 (11-22). 그날 닫힌 관광지는 그날 후보에서 뺀다.
  *
  * - OSM 영업시간(opening_hours)의 날짜 휴무: "Dec 28-Jan 04 off", "Dec 29-31 off", "Jan 01 off", "Aug 10-20, Dec 24-Jan 07 off"
- *   (요일 휴무 "Mo off" 는 여기서 보지 않는다: 확장 8단계 휴관일 안내에서 따로)
+ * - 요일 휴관 (11-29, 7·8단계 B): 공식 정보 휴관일("월요일, 연말연시", "화요일, 수요일")이 있으면 그것,
+ *   없으면 OSM 영업시간의 "Mo off", "Mo-We off", "Mo,PH off". "둘째 화요일"·"3번째 금요일"처럼 몇째 주인 것은 보지 않는다.
+ *   공휴일에 여는 곳(월요일이 공휴일이면 열고 다음 날 쉼)은 공휴일 표가 없어 판단하지 않는다 → 그 월요일도 닫는 것으로 (조심하는 쪽)
+ * - 공식 정보에 "연말연시"가 있으면 12-29 ~ 1-03
  * - 개방 기간이 해마다 요일로 정해지는 곳은 직접 적는다 ({@link #OPEN_SEASONS}):
  *   若草山 = 3월 셋째 토요일 ~ 12월 둘째 일요일 (겨울에는 산에 오를 수 없다)
  */
@@ -50,7 +54,68 @@ public final class SeasonalClosures {
             LocalDate[] open = season.of(date.getYear());
             if (date.isBefore(open[0]) || date.isAfter(open[1])) return true;
         }
-        return closedByOpeningHours(attraction.getOpeningHours(), date);
+        if (closedByOpeningHours(attraction.getOpeningHours(), date)) return true;
+        if (weeklyClosed(attraction).contains(date.getDayOfWeek())) return true;
+        return yearEndClosed(attraction) && isYearEnd(date);
+    }
+
+    /** 요일 휴관: 공식 정보가 있으면 그것, 없으면 OSM 영업시간 */
+    public static java.util.Set<DayOfWeek> weeklyClosed(Attraction attraction) {
+        String official = attraction.getOfficialInfo() == null ? null : attraction.getOfficialInfo().getClosedDays();
+        if (official != null && !official.isBlank()) return closedDaysOfficial(official);
+        return closedDaysOsm(attraction.getOpeningHours());
+    }
+
+    /** 공식 정보에 연말연시 휴관이 있는지 */
+    static boolean yearEndClosed(Attraction attraction) {
+        String official = attraction.getOfficialInfo() == null ? null : attraction.getOfficialInfo().getClosedDays();
+        return official != null && official.contains("연말연시");
+    }
+
+    /** 12-29 ~ 1-03 (일본 관공서·박물관의 연말연시 휴무) */
+    static boolean isYearEnd(LocalDate date) {
+        return (date.getMonthValue() == 12 && date.getDayOfMonth() >= 29) || (date.getMonthValue() == 1 && date.getDayOfMonth() <= 3);
+    }
+
+    private static final String KOREAN_DAYS = "월화수목금토일";
+
+    /** "월요일, 연말연시" → 월. "무휴"·"없음"·"상시 개방" → 없음 */
+    static java.util.Set<DayOfWeek> closedDaysOfficial(String text) {
+        java.util.Set<DayOfWeek> days = java.util.EnumSet.noneOf(DayOfWeek.class);
+        if (text == null) return days;
+        for (String part : text.split("[,，、]")) {
+            String p = part.strip();
+            if (p.matches(".*(째|번째|주).*")) continue;          // 둘째 화요일, 3번째 금요일
+            Matcher m = Pattern.compile("([월화수목금토일])요일").matcher(p);
+            while (m.find()) days.add(DayOfWeek.of(KOREAN_DAYS.indexOf(m.group(1)) + 1));
+        }
+        return days;
+    }
+
+    private static final String OSM_DAY = "(?:Mo|Tu|We|Th|Fr|Sa|Su|PH)";
+    private static final Pattern OSM_WEEKLY_OFF = Pattern.compile(
+            "^(" + OSM_DAY + "(?:\\s*-\\s*" + OSM_DAY + ")?(?:\\s*,\\s*" + OSM_DAY + "(?:\\s*-\\s*" + OSM_DAY + ")?)*)\\s+(?:off|closed)$");
+    private static final List<String> OSM_DAYS = List.of("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su");
+
+    /** OSM "Mo off; Tu-Su 09:30-17:00", "Mo-We off", "Sa-Su off" → 닫는 요일 (PH 는 건너뜀) */
+    static java.util.Set<DayOfWeek> closedDaysOsm(String openingHours) {
+        java.util.Set<DayOfWeek> days = java.util.EnumSet.noneOf(DayOfWeek.class);
+        if (openingHours == null || openingHours.isBlank()) return days;
+        for (String raw : openingHours.split(";")) {
+            Matcher m = OSM_WEEKLY_OFF.matcher(raw.strip());
+            if (!m.matches()) continue;
+            for (String token : m.group(1).split(",")) {
+                String[] range = token.strip().split("\\s*-\\s*");
+                int from = OSM_DAYS.indexOf(range[0]);
+                int to = range.length > 1 ? OSM_DAYS.indexOf(range[1]) : from;
+                if (from < 0 || to < 0) continue;   // PH
+                for (int d = from; ; d = (d + 1) % 7) {
+                    days.add(DayOfWeek.of(d + 1));
+                    if (d == to) break;
+                }
+            }
+        }
+        return days;
     }
 
     /** OSM 영업시간의 날짜 휴무에 그날이 들어가는지 */

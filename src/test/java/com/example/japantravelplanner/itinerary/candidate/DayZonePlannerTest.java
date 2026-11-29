@@ -169,4 +169,38 @@ class DayZonePlannerTest {
         assertThat(DayZonePlanner.isFamous(horyuji)).isFalse();
         assertThat(DayZonePlanner.isFamous(small)).isFalse();
     }
+
+    // ── 닫는 날 피하기 (11-29, 7·8단계 B) ──
+
+    private static ScoredAttraction mondayMuseum(long id, TripZone zone, double score) {
+        return new ScoredAttraction(Attraction.builder().id(id).name("월요일 휴관 박물관" + id).types("museum").mustSee(true)
+                .openingHours("Mo off; Tu-Su 09:30-17:00")
+                .location(GF.createPoint(new Coordinate(139.776, 35.719))).build(), zone, score);
+    }
+
+    @Test
+    void 대표_관광지가_닫는_요일에는_그_지역을_다른_가운데_날과_바꾼다() {
+        // 12-07(월)에 우에노(도쿄국립박물관 월요일 휴관)가 오면 화요일 긴자와 바꾼다
+        var ueno = List.of(mondayMuseum(1, TripZone.ASAKUSA_UENO, 5.6));
+        var ginza = List.of(at(2, "긴자", "shopping_mall", 35.6717, 139.7650, TripZone.GINZA_TOKYO, 5.0));
+        java.util.Map<TripZone, List<ScoredAttraction>> byZone = new java.util.EnumMap<>(TripZone.class);
+        byZone.put(TripZone.ASAKUSA_UENO, ueno);
+        byZone.put(TripZone.GINZA_TOKYO, ginza);
+        List<TripZone> order = new java.util.ArrayList<>(List.of(TripZone.SHINJUKU, TripZone.ASAKUSA_UENO, TripZone.GINZA_TOKYO, TripZone.SHINJUKU));
+        List<LocalDate> dates = List.of(LocalDate.of(2026, 12, 6), LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 8), LocalDate.of(2026, 12, 9));
+
+        DayZonePlanner.avoidClosedDays(order, dates, byZone, 4, false);
+
+        assertThat(order).containsExactly(TripZone.SHINJUKU, TripZone.GINZA_TOKYO, TripZone.ASAKUSA_UENO, TripZone.SHINJUKU);
+    }
+
+    @Test
+    void 그날_닫는_관광지는_그날_후보에서_빠지고_다른_날에_남는다() {
+        ScoredAttraction museum = mondayMuseum(11, TripZone.SHINJUKU, 5.6);
+        ScoredAttraction park = at(12, "공원", "park", 35.6852, 139.7100, TripZone.SHINJUKU, 4.8);
+        List<DayZone> days = planner.plan(List.of(museum, park), List.of(LocalDate.of(2026, 12, 7)), 2, List.of(), List.of(),
+                35.69, 139.70, true, 0, false);
+        assertThat(days.get(0).candidates()).containsExactly(park);
+        assertThat(days.get(0).date()).isEqualTo(LocalDate.of(2026, 12, 7));
+    }
 }

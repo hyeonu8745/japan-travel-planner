@@ -191,14 +191,22 @@ public record ItineraryResponseDto(
      * @param mustSee     그 도시에서 꼭 가는 대표 관광지 (11-18 추가)
      * @param photo       위키미디어 대표 사진 (없으면 null → 화면은 Google 사진). 작가·라이선스를 사진과 함께 표시해야 한다 (11-18 추가)
      * @param historyNote 역사 배경 안내 한 줄 (민감하지만 대표 관광지라 빼지 않은 곳, 없으면 null, 11-18 추가)
+     * @param info        운영 정보: 운영 시간·휴관일·입장료·예약·공식 링크·야경 (VisitInfo, 정보가 없으면 null, 11-29 추가)
      */
     public record AttractionDto(Long id, List<String> labels, Double rating, Integer reviewCount, String address,
-                                String ward, String placeId, boolean mustSee, PhotoDto photo, String historyNote) {
+                                String ward, String placeId, boolean mustSee, PhotoDto photo, String historyNote,
+                                com.example.japantravelplanner.attraction.info.VisitInfo info) {
 
         /** 예전 필드만 (사진·꼭 가는 곳 없이) */
         public AttractionDto(Long id, List<String> labels, Double rating, Integer reviewCount, String address,
                              String ward, String placeId) {
-            this(id, labels, rating, reviewCount, address, ward, placeId, false, null, null);
+            this(id, labels, rating, reviewCount, address, ward, placeId, false, null, null, null);
+        }
+
+        /** 운영 정보 없이 (11-29 전) */
+        public AttractionDto(Long id, List<String> labels, Double rating, Integer reviewCount, String address,
+                             String ward, String placeId, boolean mustSee, PhotoDto photo, String historyNote) {
+            this(id, labels, rating, reviewCount, address, ward, placeId, mustSee, photo, historyNote, null);
         }
     }
 
@@ -441,7 +449,7 @@ public record ItineraryResponseDto(
                     travel, GeoUtils.lat(a.getLocation()), GeoUtils.lng(a.getLocation()),
                     new AttractionDto(a.getId(), typeLabels.apply(a.typesOrKind()), a.getRating(), a.getReviewCnt(),
                             a.getAddress(), a.getWard(), a.getPlaceId(), a.isMustSee(), PhotoDto.of(a.getPhoto()),
-                            a.getHistoryNote()),
+                            a.getHistoryNote(), com.example.japantravelplanner.attraction.info.VisitInfo.of(a)),
                     null, List.of(), StopReasons.of(stop, reasons), a.getNameKo());
         }
 

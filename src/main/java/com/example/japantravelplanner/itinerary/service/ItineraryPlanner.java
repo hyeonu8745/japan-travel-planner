@@ -170,6 +170,7 @@ public class ItineraryPlanner {
             if (i == 0) {
                 for (String skipped : planned.assignment().skipped()) scheduled = withNote(scheduled, skipped);
             }
+            for (String note : reservationNotes(scheduled)) scheduled = withNote(scheduled, note);
             scheduled.stops().stream().filter(stop -> stop.type() == StopType.CAFE)
                     .forEach(stop -> history.recordUsedOnly(stop.meal().chosen().restaurant().getId()));
             scheduled.stops().stream().filter(stop -> stop.attraction() != null)
@@ -180,6 +181,28 @@ public class ItineraryPlanner {
             scheduledDays.add(scheduled);
         }
         return new Result(options, nightView, budget, scheduledDays, windows);
+    }
+
+    /**
+     * 예약이 필요한·권장되는 관광지 안내 (11-29, 7·8단계 B). 예: "妙立寺(忍者寺)은(는) 예약이 필요해요: 필수 (전화 예약만 가능, 1개월 전부터)"
+     */
+    static List<String> reservationNotes(ScheduledDay day) {
+        List<String> notes = new ArrayList<>();
+        for (ScheduledStop stop : day.stops()) {
+            if (stop.attraction() == null) continue;
+            var a = stop.attraction().attraction();
+            var info = com.example.japantravelplanner.attraction.info.VisitInfo.of(a);
+            if (info == null || info.reservationLevel() == null) continue;
+            String name = a.getNameKo() != null && !a.getNameKo().isBlank() ? a.getNameKo() : a.getName();
+            switch (info.reservationLevel()) {
+                case com.example.japantravelplanner.attraction.info.VisitInfo.REQUIRED ->
+                        notes.add(name + "은(는) 예약이 필요해요: " + info.reservation());
+                case com.example.japantravelplanner.attraction.info.VisitInfo.RECOMMENDED ->
+                        notes.add(name + "은(는) 미리 예매하는 게 좋아요: " + info.reservation());
+                default -> { }
+            }
+        }
+        return notes;
     }
 
     /** 늦은 점심 뒤 빈 시간을 채울 시내 후보를 찾는 반경 (점심 식당에서) */
@@ -277,7 +300,12 @@ public class ItineraryPlanner {
             byCity.put(city, scorer.score(all, interests, wishes, city));
         }
 
-        List<DayZone> base = dayZonePlanner.plan(scored, trip.getStartDate(), days - assignment.count(), perDay,
+        // 숙소 도시로 도는 날의 실제 날짜 (당일치기 날을 뺀 날): 그날 닫는 관광지를 날짜로 판단한다 (11-29)
+        List<java.time.LocalDate> baseDates = new ArrayList<>();
+        for (int d = 1; d <= days; d++) {
+            if (!assignment.byDay().containsKey(d)) baseDates.add(trip.getStartDate().plusDays(d - 1));
+        }
+        List<DayZone> base = dayZonePlanner.plan(scored, baseDates, perDay,
                 interests, constraints, hotel.getY(), hotel.getX(), compact, range,
                 trip.departureAirportInfo().isPresent());   // 비행기로 떠나는 마지막 날은 숙소 근처 쇼핑
 
