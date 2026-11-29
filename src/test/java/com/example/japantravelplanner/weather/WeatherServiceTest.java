@@ -121,4 +121,34 @@ class WeatherServiceTest {
                 .contains("start_date=2026-10-25").contains("end_date=2026-10-30")
                 .contains("daily=weather_code,temperature_2m_max");
     }
+
+    @Test
+    void 숙소를_옮기면_날마다_그날_숙소_날씨를_따로_받아_이어_붙인다() {
+        var gf = new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+        LocalDate d1 = LocalDate.of(2026, 10, 25);
+        var trip = com.example.japantravelplanner.trip.entity.Trip.builder().id(9L).startDate(d1).endDate(d1.plusDays(2))
+                .baseCity(com.example.japantravelplanner.trip.region.City.OSAKA)
+                .stays(new java.util.ArrayList<>(List.of(
+                        com.example.japantravelplanner.trip.entity.TripStay.builder().name("a")
+                                .city(com.example.japantravelplanner.trip.region.City.OSAKA).checkIn(d1).checkOut(d1.plusDays(1))
+                                .location(gf.createPoint(new org.locationtech.jts.geom.Coordinate(135.50, 34.66))).build(),
+                        com.example.japantravelplanner.trip.entity.TripStay.builder().name("b")
+                                .city(com.example.japantravelplanner.trip.region.City.HIROSHIMA).checkIn(d1.plusDays(1)).checkOut(d1.plusDays(2))
+                                .build()))).build();
+        TripRepository trips = mock(TripRepository.class);
+        when(trips.findByIdAndUserId(9L, 1L)).thenReturn(Optional.of(trip));
+        WeatherService multi = new WeatherService(trips, client, props, clock);
+        when(client.forecast(eq(34.66), eq(135.50), any(), any())).thenReturn(Optional.of(List.of(day("2026-10-25", 0, 0, 0.0))));
+        when(client.forecast(eq(com.example.japantravelplanner.trip.region.City.HIROSHIMA.centerLat()),
+                eq(com.example.japantravelplanner.trip.region.City.HIROSHIMA.centerLng()), any(), any()))
+                .thenReturn(Optional.of(List.of(day("2026-10-26", 61, 90, 8.0), day("2026-10-27", 1, 10, 0.0))));
+
+        WeatherResponseDto dto = multi.get(1L, 9L);
+
+        assertThat(dto.days()).extracting(WeatherResponseDto.DayDto::dayNumber).containsExactly(1, 2, 3);
+        assertThat(dto.days()).extracting(WeatherResponseDto.DayDto::place).containsExactly("오사카", "히로시마", "히로시마");
+        assertThat(dto.days().get(1).rainy()).isTrue();   // 히로시마 숙소 좌표가 없으면 도시 중심
+        assertThat(dto.source()).isEqualTo("FORECAST");
+        verify(client, times(2)).forecast(anyDouble(), anyDouble(), any(), any());
+    }
 }

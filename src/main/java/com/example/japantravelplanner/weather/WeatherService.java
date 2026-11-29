@@ -45,13 +45,81 @@ public class WeatherService {
         this.clock = clock.withZone(JST);
     }
 
-    /** 여행 날짜별 날씨. 숙소 좌표가 없으면 기준 도시 중심 */
+    private org.springframework.transaction.support.TransactionTemplate readTransaction;
+    private com.example.japantravelplanner.itinerary.repository.ItineraryRepository itineraryRepository;
+
+    /** 날마다 그곳 날씨 (숙소 여러 곳·당일치기, 11-29). 없으면 숙소 하나 좌표로 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlaces(org.springframework.transaction.PlatformTransactionManager transactionManager,
+                   com.example.japantravelplanner.itinerary.repository.ItineraryRepository itineraryRepository) {
+        this.readTransaction = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        this.readTransaction.setReadOnly(true);
+        this.itineraryRepository = itineraryRepository;
+    }
+
+    /** 그날 날씨를 볼 곳 */
+    record Place(String label, double lat, double lng) {
+        String key() {
+            return WeatherClient.round(lat) + "," + WeatherClient.round(lng);
+        }
+    }
+
+    /**
+     * 여행 날짜별 날씨. 날마다 그날 있을 곳의 날씨 (11-29):
+     * 그날 숙소(숙소 여러 곳이면 그날 밤 숙소), 일정에서 당일치기 날이면 그 도시 중심. 숙소 좌표가 없으면 그 도시 중심.
+     * 같은 곳이 이어지는 날끼리 한 번에 받는다 (Open-Meteo 호출은 트랜잭션 밖)
+     */
     public WeatherResponseDto get(Long userId, Long tripId) {
-        Trip trip = TripAccess.owned(tripRepository, userId, tripId);
-        Point hotel = trip.getAccommodationLocation();
-        double lat = hotel == null ? trip.getBaseCity().centerLat() : hotel.getY();
-        double lng = hotel == null ? trip.getBaseCity().centerLng() : hotel.getX();
-        return build(tripId, trip.getStartDate(), trip.getEndDate(), lat, lng);
+        java.util.function.Supplier<Map<LocalDate, Place>> load = () -> places(TripAccess.owned(tripRepository, userId, tripId));
+        Map<LocalDate, Place> places = readTransaction == null ? load.get() : readTransaction.execute(status -> load.get());
+        List<LocalDate> dates = new ArrayList<>(places.keySet());
+        dates.sort(null);
+        if (dates.isEmpty()) return build(tripId, null, null, 0, 0);
+
+        List<WeatherResponseDto.DayDto> days = new ArrayList<>();
+        java.util.Set<String> sources = new java.util.HashSet<>();
+        int from = 0;
+        while (from < dates.size()) {
+            Place place = places.get(dates.get(from));
+            int to = from;
+            while (to + 1 < dates.size() && places.get(dates.get(to + 1)).key().equals(place.key())) to++;
+            WeatherResponseDto part = build(tripId, dates.get(from), dates.get(to), place.lat(), place.lng());
+            sources.add(part.source());
+            for (WeatherResponseDto.DayDto d : part.days()) days.add(d.withPlace(days.size() + 1, place.label()));
+            from = to + 1;
+        }
+        sources.remove("NONE");
+        String source = sources.isEmpty() ? "NONE" : sources.size() == 1 ? sources.iterator().next() : "MIXED";
+        return new WeatherResponseDto(tripId, source, message(source), days, WeatherResponseDto.ATTRIBUTION);
+    }
+
+    /** 날짜 → 그날 날씨를 볼 곳 (트랜잭션 안: 숙소 목록·일정 지역을 읽는다) */
+    Map<LocalDate, Place> places(Trip trip) {
+        Map<LocalDate, Place> result = new java.util.LinkedHashMap<>();
+        if (trip.getStartDate() == null || trip.getEndDate() == null) return result;
+        Map<LocalDate, com.example.japantravelplanner.trip.region.City> dayTrips = new HashMap<>();
+        if (itineraryRepository != null) {
+            itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(trip.getId()).ifPresent(it -> it.getDays().forEach(day -> {
+                if (day.getZone() != null && day.getDate() != null
+                        && com.example.japantravelplanner.itinerary.planner.DayTrips.routeOf(trip, day.getZone(), day.getDate()).isPresent()) {
+                    dayTrips.put(day.getDate(), day.getZone().getCity());
+                }
+            }));
+        }
+        for (LocalDate d = trip.getStartDate(); !d.isAfter(trip.getEndDate()); d = d.plusDays(1)) {
+            var dayTrip = dayTrips.get(d);
+            if (dayTrip != null) {
+                result.put(d, new Place(dayTrip.label(), dayTrip.centerLat(), dayTrip.centerLng()));
+                continue;
+            }
+            var city = com.example.japantravelplanner.itinerary.planner.StayDays.cityOn(trip, d);
+            Point hotel = com.example.japantravelplanner.itinerary.planner.StayDays.stayOn(trip, d)
+                    .map(com.example.japantravelplanner.trip.entity.TripStay::getLocation)
+                    .orElse(trip.hasManyStays() ? null : trip.getAccommodationLocation());
+            result.put(d, hotel == null ? new Place(city.label(), city.centerLat(), city.centerLng())
+                    : new Place(city.label(), hotel.getY(), hotel.getX()));
+        }
+        return result;
     }
 
     /** 날짜 구간을 예보 구간과 작년 날씨 구간으로 나눠 받아 날마다 합친다 */

@@ -86,8 +86,12 @@ public class PosterService {
         }
         TripPoster poster;
         try {
+            List<com.example.japantravelplanner.trip.region.City> cities = new java.util.ArrayList<>();
             Trip trip = readTransaction.execute(status -> {
                 Trip t = TripAccess.owned(tripRepository, userId, tripId);
+                // 지도에 넣을 숙소 도시 (숙소 여러 곳이면 모두, 11-29). 트랜잭션 안에서 읽는다
+                if (t.hasManyStays()) t.getStays().forEach(s -> cities.add(s.getCity()));
+                else cities.add(t.getBaseCity());
                 posterRepository.findFirstByTripIdOrderByIdDesc(tripId)
                         .filter(p -> p.getStatus() == PosterStatus.GENERATING && !isStale(p))
                         .ifPresent(p -> {
@@ -101,7 +105,7 @@ public class PosterService {
             // 한국어 이름이 비어 있으면 채운다 (AI, 트랜잭션 밖). 일정이 없으면 404
             ItineraryResponseDto itinerary = koreanNames.fill(generationService.getLatest(userId, tripId));
             List<PosterPromptBuilder.PageSpec> specs = PosterPromptBuilder.build(
-                    itinerary, trip.getTitle(), trip.getStartDate(), props, options, trip.getBaseCity());
+                    itinerary, trip.getTitle(), trip.getStartDate(), props, options, cities);
 
             poster = writeTransaction.execute(status -> {
                 TripPoster p = TripPoster.start(TripAccess.owned(tripRepository, userId, tripId), itinerary.version(), props.getModel(),

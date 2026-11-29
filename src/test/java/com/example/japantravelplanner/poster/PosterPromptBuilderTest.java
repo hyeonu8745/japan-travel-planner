@@ -155,4 +155,12 @@ class PosterPromptBuilderTest {
         assertThat(PosterPromptBuilder.label(with.apply(com.example.japantravelplanner.itinerary.planner.StopType.CAFE,
                 List.of("ペルー風")))).isEqualTo("카페");
     }
+
+    @Test
+    void 숙소를_옮기는_여행은_지도에_숙소_도시를_모두_적는다() {
+        String cover = PosterPromptBuilder.build(itinerary(2), "간사이·히로시마", LocalDate.of(2026, 10, 25), props, null,
+                List.of(com.example.japantravelplanner.trip.region.City.OSAKA, com.example.japantravelplanner.trip.region.City.HIROSHIMA))
+                .get(0).prompt();
+        assertThat(cover).contains("poster of Osaka and Hiroshima, Japan");
+    }
 }

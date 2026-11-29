@@ -45,7 +45,16 @@ public final class PosterPromptBuilder {
     /** 모든 장을 A4 비율 한 크기로 (인쇄 여백 없게), 스타일·캐릭터는 모든 장에 같게. 지도는 숙소 도시 */
     public static List<PageSpec> build(ItineraryResponseDto itinerary, String title, LocalDate startDate,
                                        PosterProperties props, PosterOptions options, City city) {
-        String place = (city == null ? City.TOKYO : city).englishName();
+        return build(itinerary, title, startDate, props, options, List.of(city == null ? City.TOKYO : city));
+    }
+
+    /** 숙소 여러 곳 (11-29): 지도 제목에 숙소 도시를 모두 ("Osaka and Hiroshima") */
+    public static List<PageSpec> build(ItineraryResponseDto itinerary, String title, LocalDate startDate,
+                                       PosterProperties props, PosterOptions options, List<City> cities) {
+        List<String> names = (cities == null || cities.isEmpty() ? List.of(City.TOKYO) : cities).stream()
+                .map(City::englishName).distinct().toList();
+        String place = names.size() == 1 ? names.get(0)
+                : String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.get(names.size() - 1);
         PosterOptions given = options == null ? PosterOptions.DEFAULT : options;
         // 캐릭터를 정하지 않았으면 포스터마다 하나를 정해 모든 장에 같은 설명을 넣는다 (11-22: 장마다 다른 캐릭터)
         PosterOptions opt = given.character() != null ? given

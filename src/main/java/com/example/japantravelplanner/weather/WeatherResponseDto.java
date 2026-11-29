@@ -22,9 +22,23 @@ public record WeatherResponseDto(Long tripId, String source, String message, Lis
      * @param rainy           비 오는 날로 볼지 (예보: 강수 확률 60% 이상 또는 비 코드 / 작년: 강수량 5mm 이상 또는 비 코드)
      * @param suggestRainPlan 예보로 비가 예상될 때만 true → "비 오는 날 일정 보기" 버튼
      */
+    /** @param place 그날 날씨를 본 곳 (그날 숙소 도시, 당일치기 날은 그 도시, 11-29). 모르면 null */
     public record DayDto(int dayNumber, LocalDate date, String source, LocalDate observedDate, Integer weatherCode,
                          String condition, String label, Double tempMax, Double tempMin, Integer rainProbability,
-                         Double rainMm, boolean rainy, boolean suggestRainPlan) {
+                         Double rainMm, boolean rainy, boolean suggestRainPlan, String place) {
+
+        /** 곳 없이 (예전 모양) */
+        public DayDto(int dayNumber, LocalDate date, String source, LocalDate observedDate, Integer weatherCode,
+                      String condition, String label, Double tempMax, Double tempMin, Integer rainProbability,
+                      Double rainMm, boolean rainy, boolean suggestRainPlan) {
+            this(dayNumber, date, source, observedDate, weatherCode, condition, label, tempMax, tempMin, rainProbability,
+                    rainMm, rainy, suggestRainPlan, null);
+        }
+
+        DayDto withPlace(int number, String placeLabel) {
+            return new DayDto(number, date, source, observedDate, weatherCode, condition, label, tempMax, tempMin,
+                    rainProbability, rainMm, rainy, suggestRainPlan, placeLabel);
+        }
     }
 
     public static final String ATTRIBUTION = "Weather data by Open-Meteo.com";
