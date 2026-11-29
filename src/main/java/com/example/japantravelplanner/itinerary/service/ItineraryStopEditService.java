@@ -487,7 +487,8 @@ public class ItineraryStopEditService {
                         GeoUtils.lat(a.getLocation()), GeoUtils.lng(a.getLocation()), stay,
                         new ItineraryResponseDto.TravelDto(leg.mode(), leg.minutes(), leg.distanceMeters(), leg.estimated()),
                         lastDepartureMinutes(retimed) - baselineEnd, retimed.warnings().isEmpty(),
-                        found.get(i).zone() == day.getZone(), a.getNameKo()));
+                        found.get(i).zone() == day.getZone(), a.getNameKo(),
+                    a.isMustSee(), ItineraryResponseDto.PhotoDto.of(a.getPhoto())));
             }
             boolean broadened = candidates.stream().anyMatch(c -> !c.sameZone());
             return new AddAttractionCandidatesResponseDto(dayNumber, position, broadened, candidates);

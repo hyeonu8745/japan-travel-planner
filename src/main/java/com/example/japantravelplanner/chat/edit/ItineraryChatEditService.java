@@ -99,7 +99,7 @@ public class ItineraryChatEditService {
             "^(네|넵|예|응|어|그래|좋아|좋아요|오케이|ok)?[\\s,.!~]*((거기|그곳|그거|그걸|이거|이걸|그쪽)(로|으로|에|에다)?\\s*)?"
                     + "(그렇게\\s*)?(넣어|바꿔|빼|옮겨|해)\\s*(줘|주세요|줄래|줄래요|요|봐|봐요)?[\\s.!~]*$");
     /** 카페 바꾸기를 말했을 때의 안내 (%d = 일차) */
-    static final String CAFE_GUIDE = "쉬는 시간 카페는 아직 다른 곳으로 바꿀 수 없어요. "
+    static final String CAFE_GUIDE = "쉬는 시간 카페는 채팅으로는 아직 바꿀 수 없어요. 일정 화면의 카페 바꾸기 버튼을 써 주세요. "
             + "필요 없으면 \"DAY%d 카페 빼줘\"라고 말해 주세요.";
 
     private static final Pattern NO = Pattern.compile(

@@ -240,7 +240,7 @@ public record ItineraryResponseDto(
                            String licenseUrl, String credit) {
 
         /** 엔티티 사진 → 응답 (주소가 없으면 null) */
-        static PhotoDto of(com.example.japantravelplanner.attraction.entity.AttractionPhoto photo) {
+        public static PhotoDto of(com.example.japantravelplanner.attraction.entity.AttractionPhoto photo) {
             if (photo == null || photo.getThumb() == null || photo.getThumb().isBlank()) return null;
             return new PhotoDto(photo.getThumb(), photo.getWidth(), photo.getHeight(), photo.getArtist(),
                     photo.getLicense(), photo.getLicenseUrl(), photo.getCredit());

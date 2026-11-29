@@ -103,6 +103,14 @@ public class ItineraryEditService {
     private final PlaceTypeLabels typeLabels;
     private final RestaurantMatchService restaurantMatchService;
     private final ItineraryVersions versions;
+    /** 쉬는 시간 카페 바꾸기 후보 (일정을 만들 때와 같은 반경·예산·점수, 11-29) */
+    private com.example.japantravelplanner.itinerary.planner.CafeProperties cafeProperties =
+            new com.example.japantravelplanner.itinerary.planner.CafeProperties();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCafeProperties(com.example.japantravelplanner.itinerary.planner.CafeProperties cafeProperties) {
+        this.cafeProperties = cafeProperties;
+    }
 
     /** 버전 저장 공통 흐름(ItineraryVersions)을 자기 의존성으로 만들어 쓴다 */
     public ItineraryEditService(TripRepository tripRepository,
@@ -341,7 +349,11 @@ public class ItineraryEditService {
 
     /** 변경 이력에 보여줄 한 줄: "DAY2 점심: ザ・カリ → つじ田" */
     private static String replaceNote(ItineraryDay day, ItineraryStop stop, Restaurant replacement) {
-        String meal = stop.getType() == StopType.LUNCH ? "점심" : "저녁";
+        String meal = switch (stop.getType()) {
+            case LUNCH -> "점심";
+            case CAFE -> "카페";
+            default -> "저녁";
+        };
         return "DAY" + day.getDayNumber() + " " + meal + ": " + stop.getRestaurant().getName()
                 + " → " + replacement.getName();
     }
@@ -462,7 +474,8 @@ public class ItineraryEditService {
 
     /** 고른 식당 하나가 원하는 장르 넓게 찾기의 후보가 되는지 (없으면 null) */
     private RestaurantCandidate searchOne(Target target, Set<String> wantedGenres, Long restaurantId) {
-        Meal meal = target.stop().getType() == StopType.LUNCH ? Meal.LUNCH : Meal.DINNER;
+        Meal meal = mealOf(target.stop());
+        if (meal == Meal.CAFE) return null;
         TravelPoint anchor = anchorOf(target);
         return restaurantFinder.findWantedOne(anchor.lat(), anchor.lng(), meal, target.budget().of(meal),
                 target.filter(), excludedIds(target), wantedGenres, restaurantId).orElse(null);
@@ -483,8 +496,8 @@ public class ItineraryEditService {
 
     /** 끼니 후보 찾기: 앞뒤 장소 사이(가운데) 근처에서 예산·음식 조건으로, 원하는 장르가 있으면 그 장르를 넓게 */
     private Search search(Target target, int limit, Set<String> wantedGenres) {
-        Meal meal = target.stop().getType() == StopType.LUNCH ? Meal.LUNCH : Meal.DINNER;
-        int maxYen = target.budget().of(meal);
+        Meal meal = mealOf(target.stop());
+        int maxYen = meal == Meal.CAFE ? cafeProperties.getMaxYen() : target.budget().of(meal);
 
         List<ItineraryStop> stops = target.day().getStops();
         TravelPoint before = target.index() > 0 ? TravelPoint.of(stops.get(target.index() - 1)) : null;
@@ -504,7 +517,11 @@ public class ItineraryEditService {
         TravelPoint previous = before != null ? before
                 : DayTrips.startPoint(target.trip(), target.day().getZone(), hotelPoint(target.trip()));
 
-        List<RestaurantCandidate> found = wantedGenres == null || wantedGenres.isEmpty()
+        List<RestaurantCandidate> found = meal == Meal.CAFE
+                ? restaurantFinder.findCafe(anchor.lat(), anchor.lng(), target.filter(), excludedIds(target),
+                        target.day().getDate(), cafeProperties.getSearchRadii(), maxYen,
+                        cafeProperties.getDistancePenalty(), limit)
+                : wantedGenres == null || wantedGenres.isEmpty()
                 ? restaurantFinder.find(anchor.lat(), anchor.lng(), meal, maxYen,
                         target.filter(), excludedIds(target), limit)
                 : restaurantFinder.findWanted(anchor.lat(), anchor.lng(), meal, maxYen,
@@ -551,7 +568,7 @@ public class ItineraryEditService {
 
     // ===================== 불러오기·검사 =====================
 
-    /** 최신 버전의 식당 항목을 찾아 바꾸기에 필요한 것을 모은다 (관광지·카페 항목이면 400) */
+    /** 최신 버전의 식당·카페 항목을 찾아 바꾸기에 필요한 것을 모은다 (관광지 항목이면 400) */
     /** 링크로 넣은 장소는 후보 교체 대신 장소 바꾸기로 (11-29) */
     static final String GOOGLE_PLACE_MESSAGE = "구글 지도 링크로 넣은 장소예요. 검색이나 링크로 다른 장소를 골라 바꿔 주세요.";
 
@@ -565,10 +582,7 @@ public class ItineraryEditService {
             throw new BadRequestException(GOOGLE_PLACE_MESSAGE);
         }
         if (stop.getType() == StopType.ATTRACTION) {
-            throw new BadRequestException("식당(점심·저녁) 항목만 바꿀 수 있어요.");
-        }
-        if (stop.getType() == StopType.CAFE) {
-            throw new BadRequestException("쉬는 시간 카페는 바꿀 수 없어요. 필요 없으면 빼 주세요.");
+            throw new BadRequestException("식당(점심·저녁)·카페 항목만 바꿀 수 있어요.");
         }
 
         TripPreference preference = preferenceRepository.findByTripId(tripId).orElse(null);
@@ -591,9 +605,18 @@ public class ItineraryEditService {
         return TravelPoint.of(trip.getAccommodationName(), hotel);
     }
 
-    // 점심이면 점심 예산, 저녁이면 저녁 예산
+    // 점심·카페면 점심(낮) 예산, 저녁이면 저녁 예산
     private static String budgetOf(Restaurant r, Meal meal) {
-        return meal == Meal.LUNCH ? r.getBudgetLunch() : r.getBudgetDinner();
+        return meal == Meal.DINNER ? r.getBudgetDinner() : r.getBudgetLunch();
+    }
+
+    /** 항목 종류 → 끼니 */
+    private static Meal mealOf(ItineraryStop stop) {
+        return switch (stop.getType()) {
+            case LUNCH -> Meal.LUNCH;
+            case CAFE -> Meal.CAFE;
+            default -> Meal.DINNER;
+        };
     }
 
     // ===================== 내부 자료 =====================

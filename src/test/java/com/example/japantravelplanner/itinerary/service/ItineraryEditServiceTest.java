@@ -54,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -508,4 +509,66 @@ class ItineraryEditServiceTest {
         assertThat(savedItinerary().getDays().get(0).getWarnings()).noneMatch(w -> w.contains("정기 휴일"));
     }
 
-}
+
+    // ── 쉬는 시간 카페 바꾸기 (11-29) ──
+
+    /** DAY1 에 카페가 있는 일정으로 바꾼다: 관광지1 → 점심 → 관광지2 → 카페 → 저녁 */
+    private ItineraryStop useCafeItinerary(Restaurant cafe) throws Exception {
+        ScheduledDay day1 = day(1, List.of(
+                        attractionStop(a1, "10:00", "10:40", 40),
+                        mealStopWithAlternatives(StopType.LUNCH, lunch, List.of(), "12:00", "13:00"),
+                        attractionStop(a2, "13:30", "14:10", 40),
+                        mealStopWithAlternatives(StopType.CAFE, cafe, List.of(), "15:00", "15:40"),
+                        mealStopWithAlternatives(StopType.DINNER, dinner1, List.of(), "18:00", "19:30")),
+                List.of(), List.of());
+        Itinerary withCafe = ItineraryMapper.toEntity(trip, 1, 9.0, List.of(day1),
+                List.of(window("09:30", "22:00")), Map.of(1, "하루1 설명"),
+                Map.of(11L, a1, 12L, a2)::get, Map.of(21L, lunch, 22L, dinner1, cafe.getId(), cafe)::get);
+        setId(withCafe, 101L);
+        ItineraryStop cafeStop = withCafe.getDays().get(0).getStops().get(3);
+        setId(cafeStop, 9L);
+        when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(withCafe));
+        when(stopRepository.findById(9L)).thenReturn(Optional.of(cafeStop));
+        return cafeStop;
+    }
+
+    @Test
+    void 카페_후보는_일정을_만들_때와_같은_카페_찾기로_낮_예산을_보여_준다() throws Exception {
+        Restaurant oldCafe = restaurant(51, "원래 카페", "カフェ");
+        Restaurant newCafe = restaurant(52, "새 카페", "喫茶店");
+        useCafeItinerary(oldCafe);
+        when(finder.findCafe(anyDouble(), anyDouble(), any(), anySet(), any(), anyList(), anyInt(), anyDouble(), anyInt()))
+                .thenReturn(List.of(candidate(newCafe, false)));
+
+        StopCandidatesResponseDto response = service.candidates(USER_ID, TRIP_ID, 9L);
+
+        assertThat(response.type()).isEqualTo(StopType.CAFE);
+        assertThat(response.budgetMaxYen()).isEqualTo(2500);
+        assertThat(response.candidates()).extracting(StopCandidatesResponseDto.CandidateDto::name).containsExactly("새 카페");
+        assertThat(response.candidates().get(0).budget()).isEqualTo("～￥999");   // 낮 예산
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Set<Long>> excluded = ArgumentCaptor.forClass(Set.class);
+        verify(finder).findCafe(anyDouble(), anyDouble(), any(), excluded.capture(), any(), anyList(), eq(2500), anyDouble(),
+                eq(ItineraryEditService.CANDIDATE_LIMIT));
+        assertThat(excluded.getValue()).contains(51L, 21L, 22L);
+        verify(finder, never()).find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt());
+    }
+
+    @Test
+    void 카페를_후보로_바꾸면_카페_자리_그대로_시각만_다시_계산한다() throws Exception {
+        Restaurant oldCafe = restaurant(51, "원래 카페", "カフェ");
+        Restaurant newCafe = restaurant(52, "새 카페", "喫茶店");
+        useCafeItinerary(oldCafe);
+        when(finder.findCafe(anyDouble(), anyDouble(), any(), anySet(), any(), anyList(), anyInt(), anyDouble(), anyInt()))
+                .thenReturn(List.of(candidate(newCafe, false)));
+
+        service.replace(USER_ID, TRIP_ID, 9L, 52L);
+
+        Itinerary saved = savedItinerary();
+        ItineraryStop replaced = saved.getDays().get(0).getStops().get(3);
+        assertThat(replaced.getType()).isEqualTo(StopType.CAFE);
+        assertThat(replaced.getRestaurant().getName()).isEqualTo("새 카페");
+        assertThat(saved.getChangeNote()).isEqualTo("DAY1 카페: 원래 카페 → 새 카페");
+        assertThat(trip.getExcludedRestaurantIds()).contains(51L);
+    }
+}

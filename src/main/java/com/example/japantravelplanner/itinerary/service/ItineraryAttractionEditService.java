@@ -164,7 +164,8 @@ public class ItineraryAttractionEditService {
                     GeoUtils.lat(a.getLocation()), GeoUtils.lng(a.getLocation()), stay,
                     new ItineraryResponseDto.TravelDto(leg.mode(), leg.minutes(), leg.distanceMeters(), leg.estimated()),
                     lastDepartureMinutes(retimed) - baselineEnd, retimed.warnings().isEmpty(),
-                    found.get(i).zone() == target.day().getZone(), a.getNameKo()));
+                    found.get(i).zone() == target.day().getZone(), a.getNameKo(),
+                    a.isMustSee(), ItineraryResponseDto.PhotoDto.of(a.getPhoto())));
         }
         boolean broadened = candidates.stream().anyMatch(c -> !c.sameZone());
         return new AttractionCandidatesResponseDto(target.stop().getId(), target.night(), broadened, candidates);

@@ -43,6 +43,12 @@ public class ItineraryController {
     // 일정 응답에 한국어 이름이 비어 있으면 채운다 (예전 일정, 교체·추가로 새로 들어온 곳). 서비스 트랜잭션이 끝난 뒤라 AI 호출이 트랜잭션 밖
     private final KoreanNameService koreanNames;
     private final BudgetSummaryService budgetSummaryService;
+    private com.example.japantravelplanner.place.GooglePlaceRefresher placeRefresher;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPlaceRefresher(com.example.japantravelplanner.place.GooglePlaceRefresher placeRefresher) {
+        this.placeRefresher = placeRefresher;
+    }
 
     /** 일정 만들기 (다시 호출하면 새 버전). Terra 호출이 있어 수 초~수십 초 걸릴 수 있다 */
     @PostMapping
@@ -55,7 +61,12 @@ public class ItineraryController {
     @GetMapping
     public ItineraryResponseDto getLatest(@AuthenticationPrincipal Long userId,
                                           @PathVariable Long tripId) {
-        return koreanNames.fill(generationService.getLatest(userId, tripId));
+        ItineraryResponseDto latest = generationService.getLatest(userId, tripId);   // 내 여행인지 먼저 확인
+        // 링크로 넣은 Google 장소의 좌표가 30일 지났으면 다시 받는다 (약관, 11-29). 고쳤으면 다시 읽는다
+        if (placeRefresher != null && placeRefresher.refreshStale(tripId) > 0) {
+            latest = generationService.getLatest(userId, tripId);
+        }
+        return koreanNames.fill(latest);
     }
 
     /**
@@ -90,7 +101,7 @@ public class ItineraryController {
         return budgetSummaryService.summarize(userId, tripId);
     }
 
-    /** 식당(점심·저녁) 항목 하나를 바꿀 때 고를 수 있는 후보 */
+    /** 식당(점심·저녁)·쉬는 시간 카페 항목 하나를 바꿀 때 고를 수 있는 후보 (카페는 11-29부터) */
     @GetMapping("/stops/{stopId}/candidates")
     public StopCandidatesResponseDto candidates(@AuthenticationPrincipal Long userId,
                                                 @PathVariable Long tripId,
