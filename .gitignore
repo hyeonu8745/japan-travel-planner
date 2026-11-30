@@ -83,3 +83,5 @@ db-backup/
 
 # 서버 로그 (logback-spring.xml, 11-29)
 logs/
+
+src/main/resources/static/
