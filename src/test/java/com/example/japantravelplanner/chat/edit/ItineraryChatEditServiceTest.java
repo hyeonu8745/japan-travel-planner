@@ -1062,4 +1062,29 @@ class ItineraryChatEditServiceTest {
         verify(stopEditService).optimize(eq(USER_ID), eq(TRIP_ID), eq(1), any());
         verifyNoInteractions(openAiClient);
     }
+
+    @Test
+    void 두번째_채점에서_찾은_것() {
+        var snap = ChatEvalSet.snapshot("base");
+        EditCommand only = new EditCommand("ONLY", "D2-1", null, 2, null, null, null, "");
+        // AI 가 ONLY 로 읽은 말 되살리기
+        assertThat(ItineraryChatEditService.guard(snap, new EditCommand("ONLY", "D3-5", null, 3, null, null, null, ""),
+                "3일차 저녁만 야키니쿠로")).extracting(EditCommand::intent, EditCommand::stopRef, EditCommand::target)
+                .containsExactly("REPLACE", "D3-5", "야키니쿠");
+        assertThat(ItineraryChatEditService.guard(snap, only, "DAY2 카페 하나만"))
+                .extracting(EditCommand::intent, EditCommand::day, EditCommand::slot).containsExactly("ADD", 2, "CAFE");
+        assertThat(ItineraryChatEditService.guard(snap, only, "2일차 니조성만 다음 날 점심 먹기 전에 갈래"))
+                .extracting(EditCommand::intent, EditCommand::stopRef, EditCommand::afterRef, EditCommand::day)
+                .containsExactly("MOVE", "D2-1", "D3-1", 3);
+        // 동선 정리는 동선 말이 있을 때만
+        assertThat(ItineraryChatEditService.guard(snap, EditCommand.of("OPTIMIZE"), "환승 적은 길로 바꿔줘").clarifyQuestion())
+                .startsWith("동선 정리를 원하시면");
+        // 바로 답하는 말
+        assertThat(ItineraryChatEditService.serverReply(snap, "환승 적은 길로 바꿔줘").reply()).startsWith("구간 경로는");
+        assertThat(ItineraryChatEditService.serverReply(snap, "아까 뺀 라멘집 다시 추천해도 돼").reply()).contains("추천 규칙");
+        assertThat(ItineraryChatEditService.serverReply(snap, "취향은 그대로 두고 일정 처음부터 다시 짜줘").reply())
+                .contains("일정 다시 만들기");
+        assertThat(ItineraryChatEditService.serverReply(snap, "2일차 점심 다시 추천해줘")).isNull();
+        assertThat(ItineraryChatEditService.serverReply(snap, "후시미이나리 계단 많아서 빼줘")).isNull();
+    }
 }
