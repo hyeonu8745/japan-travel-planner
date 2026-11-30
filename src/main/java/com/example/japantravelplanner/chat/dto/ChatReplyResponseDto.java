@@ -17,8 +17,20 @@ public record ChatReplyResponseDto(
         TripStatus tripStatus,
         String mode,
         boolean awaitingConfirmation,
-        ItineraryResponseDto itinerary
+        ItineraryResponseDto itinerary,
+        String confirmType   // (11-30) 기다리는 변경의 답 방식: CHOOSE 번호로 하나 고르기 · YES_NO 목록 전체를 네/아니요 (안 기다리면 null)
 ) {
+
+    public static final String CONFIRM_CHOOSE = "CHOOSE";
+    public static final String CONFIRM_YES_NO = "YES_NO";
+
+    /** 예전 모양 (confirmType 없음) */
+    public ChatReplyResponseDto(ChatMessageResponseDto userMessage, ChatMessageResponseDto assistantMessage,
+                                boolean readyToGenerate, boolean userWantsGeneration, TripStatus tripStatus, String mode,
+                                boolean awaitingConfirmation, ItineraryResponseDto itinerary) {
+        this(userMessage, assistantMessage, readyToGenerate, userWantsGeneration, tripStatus, mode, awaitingConfirmation,
+                itinerary, null);
+    }
 
     public static final String MODE_PREFERENCE = "PREFERENCE";
     public static final String MODE_EDIT = "EDIT";
@@ -29,4 +41,4 @@ public record ChatReplyResponseDto(
         this(userMessage, assistantMessage, readyToGenerate, userWantsGeneration, tripStatus,
                 MODE_PREFERENCE, false, null);
     }
-}
+}

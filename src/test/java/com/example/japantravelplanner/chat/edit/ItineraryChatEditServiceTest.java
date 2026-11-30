@@ -776,6 +776,12 @@ class ItineraryChatEditServiceTest {
 
         assertThat(ask.assistantMessage().content()).startsWith("DAY1는 '지브리 파크' 하나만 가는 날로 바꿀까요?")
                 .contains("빼는 곳: 센소지, とんかつ まい泉, 上野恩賜公園").contains("6시간");
+        assertThat(ask.confirmType()).isEqualTo("YES_NO");
+        remember(lastAssistant());
+        // 목록 줄을 눌러 번호를 보내도 기다리는 변경은 그대로 (11-30)
+        ChatReplyResponseDto number = service.handle(USER_ID, TRIP_ID, "1");
+        assertThat(number.assistantMessage().content()).startsWith("이 변경은 목록 전체를 한 번에 적용해요.");
+        assertThat(number.awaitingConfirmation()).isTrue();
         remember(lastAssistant());
         service.handle(USER_ID, TRIP_ID, "네");
 

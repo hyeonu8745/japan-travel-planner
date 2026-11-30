@@ -272,6 +272,8 @@ public class ItineraryChatEditService {
                 if (text.matches("^" + ORDINALS.get(i) + "\\s*번째.{0,8}$")) return EditCommand.choose(i + 1);
             }
             if (pending.needsChoice()) return null;
+        } else if (PendingEdit.BATCH.equals(pending.kind()) && NUMBER.matcher(text).matches()) {
+            return EditCommand.choose(1);   // 목록(BATCH)·하나짜리 확인에서 번호를 누름 → choose 가 안내하고 기다림을 유지한다
         }
         return YES.matcher(text).matches() || DO_IT.matcher(text).matches() ? EditCommand.of("CONFIRM") : null;
     }
@@ -356,6 +358,11 @@ public class ItineraryChatEditService {
 
     /** 번호로 고른 선택지를 적용한다 */
     private Outcome choose(Long userId, Long tripId, Snapshot snapshot, PendingEdit pending, Integer index) {
+        if (pending != null && PendingEdit.BATCH.equals(pending.kind())) {
+            // 여러 변경 목록(BATCH)·하나짜리 확인에서 번호를 누름: 목록은 한 번에 적용한다 (11-30, 화면이 목록 줄을 선택지처럼 보여 줬다)
+            return Outcome.reply("이 변경은 목록 전체를 한 번에 적용해요. 바꾸려면 \"네\", 그대로 두려면 \"그대로\"라고 해 주세요. "
+                    + "일부만 하고 싶으면 그 변경만 다시 말씀해 주세요.", pending);
+        }
         if (pending == null || pending.options() == null || pending.options().isEmpty()) {
             return Outcome.reply("지금 고를 선택지가 없어요. " + HELP);
         }
@@ -1485,7 +1492,9 @@ public class ItineraryChatEditService {
                 .build());
         return new ChatReplyResponseDto(ChatMessageResponseDto.from(userMessage),
                 ChatMessageResponseDto.from(assistantMessage), false, false, trip.getStatus(),
-                ChatReplyResponseDto.MODE_EDIT, outcome.pending() != null, outcome.itinerary());
+                ChatReplyResponseDto.MODE_EDIT, outcome.pending() != null, outcome.itinerary(),
+                outcome.pending() == null ? null : outcome.pending().needsChoice() ? ChatReplyResponseDto.CONFIRM_CHOOSE
+                        : ChatReplyResponseDto.CONFIRM_YES_NO);
     }
 
     // ===================== 지금 일정 읽기 =====================
