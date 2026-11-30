@@ -76,6 +76,10 @@ public class SecurityConfig {
                                 "/api/restaurants/*/details", "/api/restaurants/*/photo").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/restaurants/**", "/api/attractions/**").permitAll()
                         .requestMatchers("/error").permitAll()
+                        // 프론트 화면 (11-30 배포: 빌드 결과를 static 에 넣어 같은 주소로 낸다). /api 가 아닌 GET 은 화면 파일이나
+                        // index.html(새로고침한 화면 주소)이라 로그인 없이. 데이터는 모두 /api 아래라 여기서 열리지 않는다
+                        .requestMatchers(request -> HttpMethod.GET.matches(request.getMethod())
+                                && !request.getRequestURI().startsWith("/api/") && !request.getRequestURI().equals("/api")).permitAll()
                         // 관리자 페이지 (11-29): 요청마다 DB 권한 확인
                         .requestMatchers("/api/admin/**").access(adminAccess)
                         // 그 외 모든 요청은 인증 필요

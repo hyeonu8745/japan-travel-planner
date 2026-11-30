@@ -30,6 +30,7 @@ public class AuthController {
     private final UserService userService;
     private final RefreshTokenService refreshTokens;
     private final RefreshCookie refreshCookie;
+    private final com.example.japantravelplanner.global.config.ClientIp clientIp;
 
     /** 회원가입 → 201 (같은 이메일이면 409) */
     @PostMapping("/signup")
@@ -46,7 +47,7 @@ public class AuthController {
     public ResponseEntity<LoginResponseDto> login(@Valid @RequestBody LoginRequestDto request,
                                                   @CookieValue(name = RefreshCookie.NAME, required = false) String previous,
                                                   HttpServletRequest http) {
-        LoginResponseDto body = userService.login(request, http.getRemoteAddr());
+        LoginResponseDto body = userService.login(request, clientIp.of(http));
         String refresh = refreshTokens.startSession(body.getUserId(), previous);
         return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, refreshCookie.issue(refresh).toString()).body(body);
     }

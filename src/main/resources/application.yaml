@@ -33,10 +33,12 @@ spring:
 
 server:
   port: 8080
+  # 11-30 배포: Cloudflare(HTTPS) 뒤에서 X-Forwarded-Proto 등을 읽으려면 .env 에 FORWARD_HEADERS_STRATEGY=framework
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
 
 logging:
   level:
-    org.hibernate.SQL: DEBUG
+    org.hibernate.SQL: ${SQL_LOG_LEVEL:DEBUG}   # 배포는 .env 에 SQL_LOG_LEVEL=WARN (SQL 이 전부 찍혀 로그가 금방 커진다)
 
 jwt:
   secret: ${JWT_SECRET}
@@ -44,9 +46,10 @@ jwt:
 
 app:
   cors:
-    allowed-origins: http://localhost:5173
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}   # 같은 주소로 내면 필요 없지만 도메인을 넣어 둔다
 
   security:
+    trust-cf-connecting-ip: ${TRUST_CF_IP:false}   # 11-30 Cloudflare 로만 들어오게 했을 때 .env 에 TRUST_CF_IP=true (로그인 잠금의 IP)
     login:                       # 11-15 같은 이메일 + 같은 IP 로 5번 틀리면 15분 막기 (429)
       max-failures: 5
       lock-minutes: 15
@@ -54,7 +57,7 @@ app:
       ttl-days: 7
       max-sessions: 5            # 한 계정 동시 로그인 브라우저 수 (넘으면 가장 오래 안 쓴 브라우저 로그아웃)
       reuse-grace-seconds: 10
-      cookie-secure: false       # 로컬은 http 라서 false. 배포(HTTPS)에서는 반드시 true
+      cookie-secure: ${COOKIE_SECURE:false}   # 로컬은 http 라서 false. 배포(HTTPS)에서는 .env 에 COOKIE_SECURE=true
       cookie-same-site: Lax
 
   openai:
