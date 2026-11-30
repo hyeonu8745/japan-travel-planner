@@ -210,15 +210,7 @@ public class ItineraryChatEditService {
         if (snapshot.pending() == null && isRainRequest(content)) {
             return writeTransaction.execute(status -> save(tripId, content, Outcome.reply(RAIN_GUIDE)));
         }
-        EditCommand command = quickCommand(content, snapshot.pending());
-        // 링크 장소를 넣을 날만 물었을 때 "3일차"
-        if (command == null && snapshot.pending() != null && PendingEdit.ADD_LINK.equals(snapshot.pending().kind())
-                && snapshot.pending().day() == null && content != null) {
-            Matcher day = DAY_ONLY.matcher(content.strip());
-            if (day.matches()) command = new EditCommand("ADD", null, null, Integer.parseInt(day.group(2)), null, null, null, "");
-        }
-        if (command == null) command = onlyCommand(snapshot, content);
-        if (command == null) command = onlyGuard(snapshot, askAi(snapshot, content), content);
+        EditCommand command = commandFor(snapshot, content);
 
         Outcome outcome;
         try {
@@ -232,6 +224,34 @@ public class ItineraryChatEditService {
     }
 
     // ===================== ① 말 → 명령 =====================
+
+    /** 말 → 명령: 서버가 먼저 알아듣는 말("네"·번호·되돌리기·"○○만") → 아니면 AI (+ 빼기 바로잡기) */
+    EditCommand commandFor(Snapshot snapshot, String content) {
+        EditCommand command = quickCommand(content, snapshot.pending());
+        // 링크 장소를 넣을 날만 물었을 때 "3일차"
+        if (command == null && snapshot.pending() != null && PendingEdit.ADD_LINK.equals(snapshot.pending().kind())
+                && snapshot.pending().day() == null && content != null) {
+            Matcher day = DAY_ONLY.matcher(content.strip());
+            if (day.matches()) command = new EditCommand("ADD", null, null, Integer.parseInt(day.group(2)), null, null, null, "");
+        }
+        if (command == null) command = onlyCommand(snapshot, content);
+        if (command == null) command = onlyGuard(snapshot, askAi(snapshot, content), content);
+        return command;
+    }
+
+    /**
+     * 채점용 (11-30, ChatEditLiveEval): handle 과 같은 순서로 말을 명령으로만 바꾼다 (적용·저장 없음).
+     * 링크·날 제목·포스터·비 오는 날은 handle 이 먼저 가로채므로 의도 이름 LINK·TITLE·POSTER·RAIN 으로 돌려준다
+     */
+    EditCommand interpret(Snapshot snapshot, String content) {
+        if (content != null && URL.matcher(content).find()) return EditCommand.of("LINK");
+        DayTitle title = dayTitle(content);
+        if (title != null) return new EditCommand("TITLE", null, null, title.day(), title.title(), null, null, "");
+        if (snapshot.pending() == null && content != null && content.contains("제목")) return EditCommand.of("TITLE");
+        if (snapshot.pending() == null && isPosterRequest(content)) return EditCommand.of("POSTER");
+        if (snapshot.pending() == null && isRainRequest(content)) return EditCommand.of("RAIN");
+        return commandFor(snapshot, content);
+    }
 
     /** 대기 중인 변경이 있을 때 "네", "아니요", "2번"은 AI 없이 알아듣는다 */
     static EditCommand quickCommand(String content, PendingEdit pending) {
@@ -636,11 +656,11 @@ public class ItineraryChatEditService {
     }
 
     /** "○○만 갈 거야·갔다가·보고" (빼라는 말은 없음) — AI 가 DELETE 로 읽던 말 (11-30) */
-    private static final Pattern ONLY_WORDS = Pattern.compile("만\\s*(가|갈|갔|가고|가서|다녀|들르|들를|보|볼|봤|있|놀|즐기|하루)");
+    private static final Pattern ONLY_WORDS = Pattern.compile("만\\s*(가|갈|갔|가고|가서|다녀|들르|들를|보|볼|봤|있|놀|즐기|하루|남기|남겨|남길|남겨|둘|두고)");
     private static final Pattern DELETE_WORDS = Pattern.compile("빼|빠지|지워|지우|삭제|없애|취소|안\\s*갈|안\\s*가|말고|제외");
     private static final Pattern DAY_IN_TEXT = Pattern.compile("([1-9])\\s*(일\\s*차|일째|번째\\s*날|day)", Pattern.CASE_INSENSITIVE);
 
-    private static final Pattern ONLY_NAME = Pattern.compile("([^\\s,.!?]+(?:\\s[^\\s,.!?]+)?)만\\s*(가|갈|갔|다녀|들르|들를|보|볼|봤|있|놀|즐기|하루)");
+    private static final Pattern ONLY_NAME = Pattern.compile("([^\\s,.!?]+(?:\\s[^\\s,.!?]+)?)만\\s*(가|갈|갔|다녀|들르|들를|보|볼|봤|있|놀|즐기|하루|남기|남겨|남길|둘|두고)");
 
     /**
      * "그날은 ○○만" 꼴이면 AI 없이: 말 속에 "이름+만" 으로 나온 관광지 하나 (말에 날이 있으면 그날에서).
@@ -716,8 +736,11 @@ public class ItineraryChatEditService {
         return new EditCommand("OTHER", null, null, null, null, null, question, "");
     }
 
+    /** "나머지는 빼줘·다른 데는 지워" 는 빼기 말이 있어도 "그곳만" 이다 */
+    private static final Pattern REST = Pattern.compile("나머지|다른\\s*(곳|데|관광지|일정)|그\\s*외");
+
     private static boolean isOnlyTalk(String content) {
-        return ONLY_WORDS.matcher(content).find() && !DELETE_WORDS.matcher(content).find();
+        return ONLY_WORDS.matcher(content).find() && (!DELETE_WORDS.matcher(content).find() || REST.matcher(content).find());
     }
 
     // ===================== 구글 지도 링크 (11-30) =====================

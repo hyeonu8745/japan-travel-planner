@@ -906,4 +906,14 @@ class ItineraryChatEditServiceTest {
         assertThat(ItineraryChatEditService.dayTitle("2일차 지브리 파크로 바꿔줘")).isNull();
         assertThat(ItineraryChatEditService.dayTitle("2일차 제목 도쿄타워로 가는 날로 바꿔줘").title()).isEqualTo("도쿄타워로 가는 날");
     }
+
+    @Test
+    void 그곳만_남기고_나머지는_빼달라는_말도_그곳만() {
+        var snap = new ItineraryChatEditService.Snapshot(3, List.of(), java.util.Map.of(
+                "D2-1", new ItineraryChatEditService.StopRef("D2-1", 1L, 2, 0, StopType.ATTRACTION, "지브리 파크", "", "G:x"),
+                "D2-2", new ItineraryChatEditService.StopRef("D2-2", 2L, 2, 1, StopType.ATTRACTION, "니조성", "", "A:3")), "", null);
+        assertThat(ItineraryChatEditService.onlyCommand(snap, "지브리만 남기고 그날은 자유시간으로").intent()).isEqualTo("ONLY");
+        assertThat(ItineraryChatEditService.onlyCommand(snap, "둘째 날 지브리 파크만 가고 나머지는 빼줘").stopRef()).isEqualTo("D2-1");
+        assertThat(ItineraryChatEditService.onlyCommand(snap, "지브리 파크만 빼줘")).isNull();
+    }
 }
