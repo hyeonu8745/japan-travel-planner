@@ -188,13 +188,19 @@ final class ChatEvalSet {
     }
 
     static Verdict grade(Case c, EditCommand cmd) {
+        return grade(c, cmd, true);
+    }
+
+    /** @param pendingInContext 그 상황에 대기 중인 변경이 있는지 (없는데 CONFIRM·CHOOSE 면 서버가 "확인할 변경이 없어요" → 바꾸지 않음) */
+    static Verdict grade(Case c, EditCommand cmd, boolean pendingInContext) {
         String got = describe(cmd);
         if (cmd == null) return new Verdict("ERROR", got, "AI 응답 없음");
         String[] parts = c.expect().split(";");
         Set<String> allowed = Set.of(parts[0].split("\\|"));
         String intent = String.valueOf(cmd.intent());
         boolean asks = cmd.clarifyQuestion() != null && !cmd.clarifyQuestion().isBlank();
-        boolean safe = asks || SAFE_INTENTS.contains(intent);
+        boolean safe = asks || SAFE_INTENTS.contains(intent)
+                || (!pendingInContext && ("CONFIRM".equals(intent) || "CHOOSE".equals(intent)));
         if (!asks && allowed.contains(intent) && !"SAFE".equals(intent)) {
             String bad = checkFields(parts, cmd);
             return bad == null ? new Verdict("PASS", got, "") : new Verdict("FAIL", got, bad);
@@ -217,7 +223,7 @@ final class ChatEvalSet {
                     if (!ok) return "날 다름 (기대 " + value + ")";
                 }
                 case "ref" -> {
-                    if (Set.of("REPLACE", "DELETE", "MOVE", "ONLY").contains(intent) && !value.equals(ref)) {
+                    if (Set.of("REPLACE", "DELETE", "MOVE", "ONLY", "STAY").contains(intent) && !value.equals(ref)) {
                         return "항목 다름 (기대 " + value + ")";
                     }
                 }

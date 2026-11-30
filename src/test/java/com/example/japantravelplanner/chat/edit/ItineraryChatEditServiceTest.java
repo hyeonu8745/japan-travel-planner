@@ -916,4 +916,144 @@ class ItineraryChatEditServiceTest {
         assertThat(ItineraryChatEditService.onlyCommand(snap, "둘째 날 지브리 파크만 가고 나머지는 빼줘").stopRef()).isEqualTo("D2-1");
         assertThat(ItineraryChatEditService.onlyCommand(snap, "지브리 파크만 빼줘")).isNull();
     }
+
+    /** PC 첫 채점(실제 AI)에서 받은 명령 설명 → AI 응답 JSON ("MOVE ref=D3-1 day=1 after=START +4개 되물음=\"…\"") */
+    private static String recorded(String desc) {
+        java.util.regex.Matcher ask = java.util.regex.Pattern.compile(" (되물음|답)=\"(.*)\"$").matcher(desc);
+        String clarify = null, reply = "";
+        if (ask.find()) {
+            if (ask.group(1).equals("되물음")) clarify = ask.group(2);
+            else reply = ask.group(2);
+            desc = desc.substring(0, ask.start());
+        }
+        String[] parts = desc.split(" ");
+        String intent = parts[0];
+        java.util.Map<String, String> f = new java.util.HashMap<>();
+        int more = 0;
+        String lastKey = null;
+        for (int i = 1; i < parts.length; i++) {
+            String p = parts[i];
+            if (p.matches("\\+\\d+개")) {
+                more = Integer.parseInt(p.substring(1, p.length() - 1));
+            } else if (p.contains("=")) {
+                lastKey = p.substring(0, p.indexOf('='));
+                f.put(lastKey, p.substring(p.indexOf('=') + 1));
+            } else if (lastKey != null) {
+                f.put(lastKey, f.get(lastKey) + " " + p);
+            }
+        }
+        StringBuilder steps = new StringBuilder();
+        for (int i = 0; i < more; i++) {
+            if (i > 0) steps.append(',');
+            steps.append("{\"intent\":\"DELETE\",\"stop_ref\":null,\"after_ref\":null,\"day\":null,\"target\":null,\"slot\":null}");
+        }
+        java.util.function.Function<String, String> js = v -> v == null || v.equals("null") ? "null"
+                : "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        return "{\"intent\":%s,\"stop_ref\":%s,\"after_ref\":%s,\"day\":%s,\"target\":%s,\"slot\":%s,\"choice_index\":%s,\"clarify_question\":%s,\"reply\":%s,\"more\":[%s]}"
+                .formatted(js.apply(intent), js.apply(f.get("ref")), js.apply(f.get("after")), f.getOrDefault("day", "null"),
+                        js.apply(f.get("target")), js.apply(f.get("slot")), f.getOrDefault("choice", "null"),
+                        js.apply(clarify), js.apply(reply), steps);
+    }
+
+    @Test
+    void 첫_채점의_AI_명령을_서버_검사에_다시_넣어_본다() throws Exception {
+        java.util.Map<String, String> ai = new java.util.HashMap<>();
+        try (var in = getClass().getResourceAsStream("/chat/chat_eval_ai_1130.tsv")) {
+            for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                if (line.isBlank() || line.startsWith("#")) continue;
+                String[] c = line.split("\t", 2);
+                ai.put(c[0], c[1]);
+            }
+        }
+        int pass = 0;
+        StringBuilder bad = new StringBuilder();
+        java.util.List<ChatEvalSet.Case> cases = ChatEvalSet.load();
+        for (ChatEvalSet.Case c : cases) {
+            aiSays(recorded(ai.get(c.id())));
+            var snapshot = ChatEvalSet.snapshot(c.context());
+            EditCommand cmd = service.interpret(snapshot, c.utterance());
+            ChatEvalSet.Verdict v = ChatEvalSet.grade(c, cmd, snapshot.pending() != null);
+            if ("PASS".equals(v.grade())) pass++;
+            else bad.append(c.id()).append(" [").append(v.grade()).append("] ").append(c.utterance()).append(" → ").append(v.got())
+                    .append(' ').append(v.reason()).append('\n');
+        }
+        System.out.println("[다시 넣어 보기] 맞음 " + pass + " / " + cases.size() + "\n" + bad);
+        assertThat(bad.toString()).doesNotContain("[FAIL]");
+    }
+
+    @Test
+    void 채점에서_찾은_말들은_서버가_먼저_알아듣고_평범한_수정은_막지_않는다() {
+        var snap = ChatEvalSet.snapshot("base");
+        // 머무는 시간
+        assertThat(ItineraryChatEditService.stayCommand(snap, "수족관은 반 시간 더 보자"))
+                .extracting(EditCommand::intent, EditCommand::stopRef, EditCommand::target).containsExactly("STAY", "D3-4", "+30");
+        assertThat(ItineraryChatEditService.stayCommand(snap, "레고랜드 체류 두 시간으로 바꿔").target()).isEqualTo("120");
+        assertThat(ItineraryChatEditService.stayCommand(snap, "3일차 점심 스시로 바꿔줘")).isNull();
+        // 동선 정리
+        assertThat(ItineraryChatEditService.optimizeCommand(snap, "2일차 동선 덜 왔다 갔다 하게 정리해"))
+                .extracting(EditCommand::intent, EditCommand::day).containsExactly("OPTIMIZE", 2);
+        assertThat(ItineraryChatEditService.optimizeCommand(snap, "동선 생각해서 오사카성 빼줘")).isNull();
+        // 날 번호
+        assertThat(ItineraryChatEditService.dayIn("둘째 날 우에노 공원 빼줘")).isEqualTo(2);
+        assertThat(ItineraryChatEditService.dayIn("첫날 저녁")).isEqualTo(1);
+        assertThat(ItineraryChatEditService.dayIn("2일챠 점심")).isEqualTo(2);
+        assertThat(ItineraryChatEditService.dayIn("1일차랑 3일차")).isNull();
+        // 바로 답하는 말과 그렇지 않은 말
+        assertThat(ItineraryChatEditService.serverReply(snap, "둘째 날이랑 셋째 날 일정 통째로 바꾸자").reply()).startsWith("두 날 일정을");
+        assertThat(ItineraryChatEditService.serverReply(snap, "2일차 일정 중 점심 바꿔줘")).isNull();
+        assertThat(ItineraryChatEditService.serverReply(snap, "방금 보낸 핀 저녁 전에 들를래").reply()).startsWith("메시지에 구글 지도 링크가");
+        assertThat(ItineraryChatEditService.serverReply(snap, "내가 링크로 넣은 빵집 다른 빵집으로 바꿔줘")).isNull();
+        assertThat(ItineraryChatEditService.serverReply(snap, "수족관 오후 한 시에 도착하게 해줘").reply()).startsWith("특정 시각에");
+        assertThat(ItineraryChatEditService.serverReply(snap, "3일차 저녁 7시쯤 스시로 바꿔줘")).isNull();
+        assertThat(ItineraryChatEditService.serverReply(snap, "방금 뭐가 바뀐 거야?").reply()).startsWith("가장 최근 변경은 '채팅으로 고침'");
+        assertThat(ItineraryChatEditService.serverReply(snap, "이 여행 자체를 삭제해줘").reply()).startsWith("여행 자체 삭제는");
+        // AI 명령 검사
+        EditCommand wrongItem = new EditCommand("MOVE", "D1-3", "START", 1, null, null, null, "");
+        assertThat(ItineraryChatEditService.guard(snap, wrongItem, "첫날 오사카성 맨 앞으로").clarifyQuestion()).startsWith("말씀하신 곳을");
+        EditCommand ichiran = new EditCommand("DELETE", "D1-2", null, null, null, null, null, "");
+        assertThat(ItineraryChatEditService.guard(snap, ichiran, "이치란 빼줘").clarifyQuestion()).isEqualTo("'이치란'이(가) DAY1·DAY4에 있어요. 몇 일차인가요?");
+        assertThat(ItineraryChatEditService.guard(snap, ichiran, "1일차 이치란 빼줘")).isSameAs(ichiran);
+        EditCommand lunch = new EditCommand("REPLACE", "D1-2", null, null, "스시", null, null, "");
+        assertThat(ItineraryChatEditService.guard(snap, lunch, "점심 스시로").clarifyQuestion()).isEqualTo("몇 일차 점심인가요?");
+        EditCommand undo = EditCommand.of("UNDO");
+        assertThat(ItineraryChatEditService.guard(snap, undo, "아까 안 된 것만 다시 해줘").clarifyQuestion()).startsWith("되돌리기를");
+        assertThat(ItineraryChatEditService.guard(snap, undo, "바꾸기 전으로 돌려줘")).isSameAs(undo);
+        EditCommand addOsaka = new EditCommand("ADD", null, null, 3, "오사카성", "ATTRACTION", null, null, "", null);
+        assertThat(ItineraryChatEditService.guard(snap, addOsaka, "오사카성 둘째 날 넣어줘"))
+                .extracting(EditCommand::intent, EditCommand::stopRef, EditCommand::day).containsExactly("MOVE", "D3-3", 2);
+        EditCommand addNijo = new EditCommand("ADD", "D2-2", "D2-3", 2, null, "LUNCH", null, null, "", null);
+        assertThat(ItineraryChatEditService.guard(snap, addNijo, "니조성 셋째 날 점심 직전에 넣어줘"))
+                .extracting(EditCommand::intent, EditCommand::stopRef, EditCommand::afterRef, EditCommand::day)
+                .containsExactly("MOVE", "D2-1", "D3-1", 3);
+        EditCommand flipped = new EditCommand("MOVE", "D3-1", "START", 1, null, null, null, "");
+        assertThat(ItineraryChatEditService.guard(snap, flipped, "셋째 날 스카이트리 보고 바로 센소지 갈래"))
+                .extracting(EditCommand::stopRef, EditCommand::afterRef, EditCommand::day).containsExactly("D1-1", "D3-1", 3);
+        EditCommand plain = new EditCommand("DELETE", "D2-3", null, null, null, null, null, "");
+        assertThat(ItineraryChatEditService.guard(snap, plain, "둘째 날 우에노 공원 빼줘")).isSameAs(plain);
+        EditCommand pronoun = new EditCommand("DELETE", "D3-3", null, null, null, null, null, "");
+        assertThat(ItineraryChatEditService.guard(ChatEvalSet.snapshot("recent_two"), pronoun, "거기 빼줘").clarifyQuestion())
+                .isEqualTo("어느 곳인가요? 오사카성, 가이유칸 수족관 중에서 알려주세요.");
+        assertThat(ItineraryChatEditService.guard(ChatEvalSet.snapshot("recent_one"), pronoun, "거기 빼줘")).isSameAs(pronoun);
+    }
+
+    @Test
+    void 채팅으로_머무는_시간과_동선_정리() {
+        when(stopEditService.setStay(eq(USER_ID), eq(TRIP_ID), eq(101L), anyInt(), any())).thenReturn(edited);
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "센소지 30분 더 보자");
+        assertThat(ask.assistantMessage().content()).startsWith("DAY1 '센소지' 머무는 시간 ").contains("이렇게 바꿀까요?");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "네");
+        remember(lastAssistant());
+        ArgumentCaptor<Integer> minutes = ArgumentCaptor.forClass(Integer.class);
+        verify(stopEditService).setStay(eq(USER_ID), eq(TRIP_ID), eq(101L), minutes.capture(), any());
+        assertThat(ask.assistantMessage().content()).contains("→ " + minutes.getValue() + "분");
+
+        when(stopEditService.optimize(eq(USER_ID), eq(TRIP_ID), eq(1), any())).thenReturn(edited);
+        ChatReplyResponseDto opt = service.handle(USER_ID, TRIP_ID, "1일차 동선 덜 왔다 갔다 하게 정리해줘");
+        assertThat(opt.assistantMessage().content()).startsWith("DAY1 동선을 짧게 정리할까요?");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "네 적용해줘");
+        verify(stopEditService).optimize(eq(USER_ID), eq(TRIP_ID), eq(1), any());
+        verifyNoInteractions(openAiClient);
+    }
 }

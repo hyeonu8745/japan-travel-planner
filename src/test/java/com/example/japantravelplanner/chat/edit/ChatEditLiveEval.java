@@ -39,12 +39,13 @@ class ChatEditLiveEval {
         StringBuilder all = new StringBuilder();
         for (ChatEvalSet.Case c : cases) {
             EditCommand cmd;
+            var snapshot = ChatEvalSet.snapshot(c.context());
             try {
-                cmd = service.interpret(ChatEvalSet.snapshot(c.context()), c.utterance());
+                cmd = service.interpret(snapshot, c.utterance());
             } catch (RuntimeException e) {
                 cmd = null;
             }
-            ChatEvalSet.Verdict v = ChatEvalSet.grade(c, cmd);
+            ChatEvalSet.Verdict v = ChatEvalSet.grade(c, cmd, snapshot.pending() != null);
             int[] n = byScope.computeIfAbsent(c.scope(), k -> new int[4]);
             n[switch (v.grade()) {
                 case "PASS" -> 0;

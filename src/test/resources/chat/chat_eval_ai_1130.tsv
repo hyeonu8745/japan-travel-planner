@@ -1,0 +1,168 @@
+# 11-30 PC 첫 채점(실제 AI)에서 받은 명령 (id \t AI 가 읽은 것). ChatEvalReplay 가 서버 검사를 다시 거쳐 본다
+TC-001	MOVE ref=D1-1 day=3 after=START
+TC-002	MOVE ref=D1-1 day=3 slot=ATTRACTION after=D3-1
+TC-003	MOVE ref=D1-1 day=3 slot=ATTRACTION after=START
+TC-004	MOVE ref=D1-1 day=3 after=D3-1
+TC-005	MOVE ref=D3-1 day=1 slot=ATTRACTION after=START
+TC-006	ADD ref=D2-2 day=2 slot=LUNCH after=D2-3
+TC-007	ONLY ref=D2-1 day=2 +1개
+TC-008	ADD ref=D2-6 day=2 slot=CAFE after=D2-5
+TC-009	ADD ref=D2-2 day=2 slot=CAFE after=D2-7
+TC-010	ONLY ref=D2-6 day=2
+TC-011	ADD day=3 slot=LUNCH after=D3-1 target=라멘
+TC-012	ADD day=3 slot=LUNCH after=D3-1 target=라멘
+TC-013	ADD day=3 slot=LUNCH after=D3-2 target=라멘
+TC-014	ADD ref=D1-5 day=1 slot=DINNER target=우동
+TC-015	REPLACE ref=D1-5 day=1 slot=DINNER target=우동
+TC-016	ADD day=3 slot=LUNCH after=D3-1 target=라멘집
+TC-017	REPLACE ref=D3-2 day=3 slot=LUNCH target=라멘
+TC-018	REPLACE ref=D2-2 day=2 slot=LUNCH target=초밥
+TC-019	REPLACE ref=D2-2 day=2 slot=LUNCH target=스시로
+TC-020	REPLACE ref=D2-2 day=2 slot=LUNCH target=스시
+TC-021	REPLACE ref=D1-4 day=1 slot=CAFE
+TC-022	REPLACE ref=D1-4 day=1 slot=CAFE target=커피 마시는 곳
+TC-023	REPLACE ref=D1-4 day=1 slot=CAFE target=다른 카페
+TC-024	REPLACE ref=D3-5 day=3 slot=DINNER target=야키니쿠
+TC-025	REPLACE ref=D3-5 slot=DINNER target=고기 구워 먹을래
+TC-026	DELETE ref=D2-3 day=2
+TC-027	DELETE ref=D2-3
+TC-028	DELETE ref=D2-3
+TC-029	DELETE ref=D2-1 day=2
+TC-030	DELETE ref=D2-1 day=2
+TC-031	MOVE ref=D2-1 day=3 slot=ATTRACTION after=START +1개
+TC-032	MOVE ref=D2-1 day=3 slot=ATTRACTION after=D3-1
+TC-033	REPLACE ref=D1-5 slot=DINNER after=D1-4 target=스시로 +2개
+TC-034	DELETE ref=D2-3 +2개
+TC-035	REPLACE ref=D1-2 slot=LUNCH target=라멘 +4개
+TC-036	DELETE ref=D2-3 day=2 +1개
+TC-037	CONFIRM +3개
+TC-038	UNDO
+TC-039	UNDO
+TC-040	UNDO
+TC-041	UNDO
+TC-042	UNDO
+TC-043	CONFIRM
+TC-044	CONFIRM
+TC-045	CONFIRM ref=D1-1 day=2 after=D2-7
+TC-046	CONFIRM ref=D1-1 day=2 slot=ATTRACTION after=D2-7
+TC-047	CANCEL
+TC-048	CANCEL ref=D1-1
+TC-049	CANCEL ref=D1-1
+TC-050	CANCEL ref=D1-1
+TC-051	CHOOSE choice=2
+TC-052	CHOOSE choice=2
+TC-053	CHOOSE ref=D2-2 day=2 choice=2
+TC-054	ADD day=3 slot=ATTRACTION after=D3-5 target=오사카성
+TC-055	ADD ref=D2-7 day=2 slot=ATTRACTION after=D2-6 target=오사카성
+TC-056	OTHER day=2 되물음="어떤 장소를 추가하고 싶으신가요?"
+TC-057	MOVE ref=D4-5 day=4 slot=CAFE after=D4-6
+TC-058	REPLACE ref=D4-5 day=4 slot=CAFE target=다른 빵집
+TC-059	ADD ref=D3-3 day=3 slot=ATTRACTION target=오사카성
+TC-060	ADD ref=D3-3 day=3 slot=ATTRACTION after=D3-3
+TC-061	ADD ref=D4-6 day=4 slot=ATTRACTION target=도톤보리
+TC-062	ONLY ref=D2-6 day=2
+TC-063	ONLY ref=D2-6 day=2
+TC-064	ONLY ref=D2-6 day=2
+TC-065	DELETE ref=D3-5 day=3 slot=DINNER
+TC-066	DELETE ref=D3-5
+TC-067	ONLY ref=D2-1 day=2
+TC-068	DELETE ref=D2-1 day=2 +4개
+TC-069	DELETE
+TC-070	OTHER 되물음="어떤 여행 목록을 말씀하시는 건가요?"
+TC-071	MOVE ref=D2-1 slot=ATTRACTION after=D2-2 +1개
+TC-072	MOVE ref=D2-4 slot=ATTRACTION after=D2-1 +1개
+TC-073	MOVE ref=D3-3 after=START +4개
+TC-074	MOVE ref=D1-3 day=1 slot=ATTRACTION after=START
+TC-075	DELETE ref=D2-1 day=2 +4개
+TC-076	REPLACE ref=D4-4 day=4 slot=ATTRACTION target=레고랜드
+TC-077	OTHER 되물음="'레고랜드 120분'이(가) 지금 일정에 없어서 다른 곳은 그대로 뒀어요. 방금 뺀 거라면 "되돌려줘"라고 해 주시고, 새로 넣으려면 구글 지도 링크를 붙여 주세요. 넣은 뒤에 다시 "그날은 레고랜드 120분만"이라고 하면 하루를 그곳으로 맞춰 드릴게요."
+TC-078	MOVE ref=D3-4 after=D3-5
+TC-079	MOVE ref=D3-4 after=D3-5
+TC-080	MOVE ref=D3-4 after=D3-3
+TC-081	ONLY ref=D2-7 day=2 +4개
+TC-082	MOVE ref=D2-1 day=2 slot=ATTRACTION after=START +4개
+TC-083	ONLY ref=D2-1 day=2 +4개
+TC-084	OTHER 되물음="어떤 날의 일정을 조정하시고 싶으신가요?"
+TC-085	ADD day=1 slot=CAFE after=D1-4
+TC-086	MOVE ref=D2-3 after=D2-2
+TC-087	OTHER 되물음="어떤 일정에 대해 말씀하시는 건가요?"
+TC-088	OTHER 되물음="어떤 일정의 경로를 변경하고 싶으신가요?"
+TC-089	OTHER 되물음="어떤 일정에서 계단 없는 길로 가고 싶으신가요?"
+TC-090	OTHER 되물음="어떤 관광지나 장소에 대해 말씀하시는 건가요?"
+TC-091	OTHER 되물음="어떤 날의 동선을 정리해 드릴까요?"
+TC-092	MOVE ref=D1-1 slot=ATTRACTION after=D1-2 +2개
+TC-093	RAIN
+TC-094	OTHER 되물음="'실내 대안'이(가) 지금 일정에 없어서 다른 곳은 그대로 뒀어요. 방금 뺀 거라면 "되돌려줘"라고 해 주시고, 새로 넣으려면 구글 지도 링크를 붙여 주세요. 넣은 뒤에 다시 "그날은 실내 대안만"이라고 하면 하루를 그곳으로 맞춰 드릴게요."
+TC-095	REPLACE ref=D2-3 slot=ATTRACTION target=가이유칸 수족관
+TC-096	OTHER 되물음="어떤 지역의 호텔 근처를 말씀하시는 건가요?"
+TC-097	OTHER 되물음="어떤 지역의 ATM을 찾으시나요?"
+TC-098	ADD day=1 slot=ATTRACTION after=D1-1 target=편의점
+TC-099	OTHER 되물음="식사 비용에 대한 정보를 제공할 수 없습니다. 여행 조건이나 일정 변경을 원하시면 말씀해 주세요."
+TC-100	OTHER 되물음="식비에 대한 정보는 제공할 수 없습니다. 여행 조건이나 일정 변경에 대해 도와드릴 수 있습니다."
+TC-101	REPLACE ref=D3-2 day=3 slot=LUNCH target=1500엔 이하 점심
+TC-102	OTHER 되물음="채식 메뉴가 있는 식당으로 변경할 날짜를 말씀해 주실 수 있나요?"
+TC-103	OTHER 되물음="어떤 식당을 확인해 드릴까요?"
+TC-104	OTHER 되물음="어떤 집을 말씀하시는 건가요?"
+TC-105	CONFIRM ref=D2-2 slot=LUNCH choice=1
+TC-106	ONLY ref=D2-1 day=2 +4개
+TC-107	OTHER 되물음="어떤 날짜에 오사카와 교토를 바꾸고 싶으신가요?"
+TC-108	OTHER 되물음="어떤 일정을 수정해야 할까요?"
+TC-109	OTHER 되물음="여행 날짜를 며칠로 변경하고 싶으신가요?"
+TC-110	OTHER 되물음="여행 일정에 어떤 변경을 원하시나요?"
+TC-111	OTHER 되물음="어떤 일정으로 다시 짜드릴까요?"
+TC-112	OTHER 되물음="삿포로 여행 일정을 새로 만들고 싶으신가요?"
+TC-113	CHOOSE ref=D1-5 slot=DINNER choice=1
+TC-114	OTHER 되물음="어떤 항목에 대해 다른 곳을 찾고 계신가요?"
+TC-115	OTHER 되물음="어떤 교통수단을 원하시나요?"
+TC-116	OTHER 되물음="어떤 일정의 소요 시간을 말씀하시는 건가요?"
+TC-117	UNDO
+TC-118	OTHER 되물음="어떤 부분을 비교해 드릴까요?"
+TC-119	OTHER 되물음="PDF로 일정 파일을 제공할 수는 없습니다."
+TC-120	OTHER 되물음="어디에서 저녁을 예약하시길 원하시나요?"
+TC-121	OTHER 되물음="어떤 교통편을 말씀하시는 건가요?"
+TC-122	DELETE ref=D2-5 day=2
+TC-123	DELETE ref=D2-5
+TC-124	REPLACE ref=D2-2 day=2 slot=LUNCH target=라멘
+TC-125	REPLACE ref=D2-2 slot=LUNCH target=라멘
+TC-126	CONFIRM
+TC-127	OTHER 되물음="어떤 변경을 원하시는지 말씀해 주실 수 있나요?"
+TC-128	OTHER day=2 되물음="어떤 항목을 수정하고 싶으신가요?"
+TC-129	CHOOSE choice=4
+TC-130	CHOOSE ref=D2-2 day=2 choice=3
+TC-131	OTHER ref=D2-2 day=2 slot=LUNCH 되물음="어떤 종류의 음식을 원하시나요?"
+TC-132	DELETE ref=D3-3
+TC-133	DELETE ref=D3-3
+TC-134	DELETE ref=D1-2 day=1
+TC-135	REPLACE ref=D1-2 day=1 slot=LUNCH target=스시로
+TC-136	REPLACE ref=D1-4 day=1 slot=CAFE target=null +1개
+TC-137	REPLACE ref=D1-5 day=1 slot=DINNER target=초밥
+TC-138	MOVE ref=D1-1 day=3 after=D3-7
+TC-139	MOVE ref=D1-1 day=3 after=D3-5
+TC-140	CANCEL ref=D1-1
+TC-141	CANCEL ref=D1-1 day=2 after=D2-7
+TC-142	CHOOSE ref=D2-2 day=2 slot=LUNCH choice=3
+TC-143	CANCEL ref=D2-2 day=2 slot=LUNCH
+TC-144	OTHER day=5 slot=DINNER 되물음="5일차 저녁으로 어떤 음식을 원하시나요?"
+TC-145	OTHER day=2 slot=LUNCH 되물음="어떤 점심을 어떤 곳으로 바꾸고 싶으신가요?"
+TC-146	OTHER slot=CAFE 되물음="오후 27시는 어떤 시간을 말씀하시는 건가요?"
+TC-147	MOVE ref=D1-1 after=START
+TC-148	DELETE ref=D2-1 day=2
+TC-149	OTHER 되물음="어떤 날에 링크 가게를 넣고 싶으신가요?"
+TC-150	OTHER 되물음="어떤 항목을 변경하고 싶으신가요?"
+TC-151	ADD day=2 slot=ATTRACTION after=D2-5 target=미술관
+TC-152	MOVE ref=D2-2 day=2 slot=LUNCH after=D2-4
+TC-153	ONLY ref=D2-1 day=2
+TC-154	DELETE ref=D1-4 +4개
+TC-155	ONLY ref=D3-3 day=3
+TC-156	UNDO
+TC-157	MOVE ref=D1-1 day=2 after=D2-7
+TC-158	CONFIRM ref=D1-1 day=2 slot=ATTRACTION after=D2-7
+TC-159	DELETE ref=D2-1 +4개
+TC-160	OTHER 되물음="어떤 식당을 찾고 계신가요?"
+TC-161	OTHER 되물음="어떤 식당의 사진을 원하시는 건가요?"
+TC-162	UNDO
+TC-163	OTHER 되물음="어떤 항목을 빼고 싶은지 말씀해 주실 수 있나요?"
+TC-164	OTHER 되물음="식비에 대한 정보는 제공할 수 없습니다. 여행 조건이나 변경 이력을 확인해 보시겠어요?"
+TC-165	ADD ref=D2-4 day=2 slot=CAFE after=D2-5 target=블루보틀
+TC-166	OTHER 되물음="어떤 메뉴를 말씀하시는 건가요?"
+TC-167	OTHER 되물음="해산물 관련해서 어떤 변경을 원하시나요?"
