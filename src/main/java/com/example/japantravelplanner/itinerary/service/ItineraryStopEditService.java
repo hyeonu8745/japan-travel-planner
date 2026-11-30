@@ -442,6 +442,31 @@ public class ItineraryStopEditService {
         });
     }
 
+    static final int TITLE_MAX = 30;
+
+    /** 날 제목 바꾸기 (11-30). 비우면 지역 이름으로 되돌린다. 항목·시각은 그대로, 새 버전 */
+    public ItineraryResponseDto renameDay(Long userId, Long tripId, int dayNumber, String title, Integer version) {
+        String t = title == null || title.isBlank() ? null : title.strip();
+        if (t != null && t.length() > TITLE_MAX) throw new BadRequestException("제목은 " + TITLE_MAX + "자까지예요.");
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryVersions.checkVersion(latest, version);
+            ItineraryDay target = ItineraryVersions.dayOf(latest, dayNumber);
+            if (Objects.equals(target.getTitle(), t)) throw new BadRequestException("이미 그 제목이에요.");
+            Itinerary next = ItineraryVersions.next(trip, latest, ItinerarySource.EDITED,
+                    "DAY" + dayNumber + " 제목: " + (t == null ? "지역 이름으로" : t));
+            for (ItineraryDay d : latest.getDays()) {
+                ItineraryDay copy = DayCopies.copyDay(d, Map.of());
+                if (d.getDayNumber() == dayNumber) copy.rename(t);
+                next.addDay(copy);
+            }
+            versions.save(next);
+            trip.markEdited();
+            return versions.toResponse(next);
+        });
+    }
+
     /**
      * 동선 정리: 식당·카페 자리는 그대로 두고, 그 사이 관광지 순서만 가장 짧게 (직선 거리, 7곳까지 모든 순서, 넘으면 가까운 곳부터).
      * 바뀐 것이 없으면 400
@@ -775,6 +800,7 @@ public class ItineraryStopEditService {
         ItineraryDay copy = frame == null ? DayCopies.emptyCopy(day, null, dropped, warnings)
                 : ItineraryDay.create(day.getDayNumber(), day.getDate(), frame.zone(), frame.window().start(),
                 frame.window().end(), null, dropped, warnings);
+        if (frame != null) copy.rename(day.getTitle());
         for (int i = 0; i < slots.size(); i++) {
             Slot slot = slots.get(i);
             ItineraryStop source = slot.source();

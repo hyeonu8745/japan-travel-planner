@@ -51,8 +51,10 @@ public final class DayCopies {
     /** 항목 없는 같은 날 (번호·날짜·지역·시간대는 그대로) */
     public static ItineraryDay emptyCopy(ItineraryDay day, String description, List<DroppedPlace> dropped,
                                          List<String> warnings) {
-        return ItineraryDay.create(day.getDayNumber(), day.getDate(), day.getZone(),
+        ItineraryDay copy = ItineraryDay.create(day.getDayNumber(), day.getDate(), day.getZone(),
                 day.getWindowStart(), day.getWindowEnd(), description, dropped, warnings);
+        copy.rename(day.getTitle());   // 사용자가 정한 제목은 고쳐도 그대로 (11-30)
+        return copy;
     }
 
     /** 원래 항목과 같은 장소·순서·체류·예산 표시·대안 (시각·이동은 호출하는 쪽이 채운다) */

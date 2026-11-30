@@ -756,4 +756,154 @@ class ItineraryChatEditServiceTest {
         assertThat(ItineraryChatEditService.typeForLink("CAFE", null, view)).isEqualTo(StopType.CAFE);
         assertThat(ItineraryChatEditService.typeForLink("ATTRACTION", "DINNER", view)).isEqualTo(StopType.ATTRACTION);
     }
+
+    @Test
+    void 그날은_그곳만_가겠다면_빼지_않고_다른_관광지를_빼고_오래_머물게_한다() {
+        Itinerary withPark = itinerary(3);
+        ItineraryDay day = withPark.getDays().get(0);
+        ItineraryStop park = ItineraryStop.builder().stopOrder(5).type(StopType.ATTRACTION).placeId("ChIJghibli")
+                .placeName("ジブリパーク").placeNameKo("지브리 파크").placeCategory("amusement_park")
+                .arrivalTime(LocalTime.of(19, 0)).departureTime(LocalTime.of(20, 0)).stayMinutes(60)
+                .travelMode(LegMode.WALK).travelMinutes(5).travelDistanceMeters(300).build();
+        ReflectionTestUtils.setField(park, "id", 105L);
+        day.addStop(park);
+        when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(withPark));
+        aiSays(command("ONLY", "D1-5", null, null, null));
+        when(stopEditService.deleteStop(eq(USER_ID), eq(TRIP_ID), anyLong())).thenReturn(edited);
+        when(stopEditService.setStay(eq(USER_ID), eq(TRIP_ID), eq(105L), eq(360), any())).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "그날은 지브리 파크만 갔다가 돌아와서 저녁 먹을래");
+
+        assertThat(ask.assistantMessage().content()).startsWith("DAY1는 '지브리 파크' 하나만 가는 날로 바꿀까요?")
+                .contains("빼는 곳: 센소지, とんかつ まい泉, 上野恩賜公園").contains("6시간");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "네");
+
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 101L);
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 102L);   // 점심도 (파크 안에서)
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 103L);
+        verify(stopEditService, never()).deleteStop(USER_ID, TRIP_ID, 104L);   // 저녁은 둔다
+        verify(stopEditService, never()).deleteStop(USER_ID, TRIP_ID, 105L);
+        verify(stopEditService).setStay(eq(USER_ID), eq(TRIP_ID), eq(105L), eq(360), any());
+    }
+
+    @Test
+    void AI가_빼기로_읽어도_그곳만_간다는_말이면_그곳을_남긴다() {
+        Itinerary withPark = itinerary(3);
+        ItineraryDay day = withPark.getDays().get(0);
+        ItineraryStop park = ItineraryStop.builder().stopOrder(5).type(StopType.ATTRACTION).placeId("ChIJghibli")
+                .placeName("ジブリパーク").placeNameKo("지브리 파크").placeCategory("amusement_park")
+                .arrivalTime(LocalTime.of(19, 0)).departureTime(LocalTime.of(20, 0)).stayMinutes(60)
+                .travelMode(LegMode.WALK).travelMinutes(5).travelDistanceMeters(300).build();
+        ReflectionTestUtils.setField(park, "id", 105L);
+        day.addStop(park);
+        when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(withPark));
+        aiSays(command("DELETE", "D1-5", null, null, null));
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "그날은 지브리 파크만 갔다가 돌아와서 저녁 먹고 놀거야");
+
+        assertThat(ask.assistantMessage().content()).startsWith("DAY1는 '지브리 파크' 하나만 가는 날로 바꿀까요?")
+                .doesNotContain("빼는 곳: 지브리 파크");
+    }
+
+    @Test
+    void 이름이_말에_없어도_AI_빼기를_만_간다는_말이면_바로잡는다() {
+        Itinerary withPark = itinerary(3);
+        ItineraryDay day = withPark.getDays().get(0);
+        ItineraryStop park = ItineraryStop.builder().stopOrder(5).type(StopType.ATTRACTION).placeId("ChIJghibli")
+                .placeName("ジブリパーク").placeNameKo("지브리 파크").placeCategory("amusement_park")
+                .arrivalTime(LocalTime.of(19, 0)).departureTime(LocalTime.of(20, 0)).stayMinutes(60)
+                .travelMode(LegMode.WALK).travelMinutes(5).travelDistanceMeters(300).build();
+        ReflectionTestUtils.setField(park, "id", 105L);
+        day.addStop(park);
+        when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(withPark));
+        aiSays(command("DELETE", "D1-5", null, null, null));
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차는 지브리만 갈거야");
+
+        assertThat(ask.assistantMessage().content()).startsWith("DAY1는 '지브리 파크' 하나만 가는 날로 바꿀까요?");
+    }
+
+    @Test
+    void 빼달라는_말은_그대로_빼기다() {
+        Itinerary withPark = itinerary(3);
+        ItineraryDay day = withPark.getDays().get(0);
+        ItineraryStop park = ItineraryStop.builder().stopOrder(5).type(StopType.ATTRACTION).placeId("ChIJghibli")
+                .placeName("ジブリパーク").placeNameKo("지브리 파크").placeCategory("amusement_park")
+                .arrivalTime(LocalTime.of(19, 0)).departureTime(LocalTime.of(20, 0)).stayMinutes(60)
+                .travelMode(LegMode.WALK).travelMinutes(5).travelDistanceMeters(300).build();
+        ReflectionTestUtils.setField(park, "id", 105L);
+        day.addStop(park);
+        when(itineraryRepository.findFirstByTripIdOrderByVersionNoDesc(TRIP_ID)).thenReturn(Optional.of(withPark));
+        aiSays(command("DELETE", "D1-5", null, null, null));
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "지브리 파크만 빼줘");
+
+        assertThat(ask.assistantMessage().content()).doesNotContain("하나만 가는 날");
+    }
+
+    @Test
+    void 그곳만_간다는데_그곳이_일정에_없으면_아무것도_빼지_않고_안내한다() {
+        aiSays(command("DELETE", "D1-1", null, null, null));
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차 지브리 파크만 갈거야 갔다 와서 저녁은 숙소 근처에서 놀거야");
+
+        assertThat(ask.assistantMessage().content()).startsWith("'지브리 파크'이(가) 지금 DAY1 일정에 없어서")
+                .contains("되돌려줘");
+        verify(stopEditService, never()).deleteStop(any(), any(), anyLong());
+    }
+
+    @Test
+    void 링크와_여기만_간다고_하면_그날을_그곳_하나로_바꾼다() {
+        linkReturns("ATTRACTION", null, "ChIJghibli", "지브리 파크", true);
+        when(stopEditService.addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), any())).thenReturn(edited);
+        when(stopEditService.deleteStop(eq(USER_ID), eq(TRIP_ID), anyLong())).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID,
+                "1일차 https://maps.app.goo.gl/B9M 여기 갔다가 숙소 돌아와서 근처에서 저녁먹고 놀거니까 바꿔줘");
+
+        assertThat(ask.assistantMessage().content()).startsWith("DAY1는 '지브리 파크' 하나만 가는 날로 바꿀까요?")
+                .contains("빼는 곳: 센소지, とんかつ まい泉, 上野恩賜公園").contains("6시간");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "네");
+
+        verify(stopEditService).addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), any());
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 101L);
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 102L);
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 103L);
+        verify(stopEditService, never()).deleteStop(USER_ID, TRIP_ID, 104L);
+        verifyNoInteractions(openAiClient);
+    }
+
+    @Test
+    void 링크와_빼달라는_말은_그날_하나로_바꾸지_않는다() {
+        assertThat(ItineraryChatEditService.isLinkOnlyTalk("2일차 여기 갔다가 숙소로")).isTrue();
+        assertThat(ItineraryChatEditService.isLinkOnlyTalk("2일차 여기만 갈래")).isTrue();
+        assertThat(ItineraryChatEditService.isLinkOnlyTalk("2일차에 넣어줘")).isFalse();
+        assertThat(ItineraryChatEditService.isLinkOnlyTalk("2일차 여기 갔다가 센소지는 빼줘")).isFalse();
+    }
+
+    @Test
+    void 날_제목_바꾸기는_AI_없이_바로_바꾼다() {
+        when(stopEditService.renameDay(eq(USER_ID), eq(TRIP_ID), eq(2), eq("지브리파크"), any())).thenReturn(edited);
+
+        ChatReplyResponseDto done = service.handle(USER_ID, TRIP_ID, "2일차 제목도 지브리파크로");
+
+        assertThat(done.assistantMessage().content()).isEqualTo("DAY2 제목을 '지브리파크'(으)로 바꿨어요.");
+        assertThat(service.handle(USER_ID, TRIP_ID, "제목 바꾸고 싶어").assistantMessage().content())
+                .startsWith("날 제목은 \"2일차 제목 지브리 파크로\"처럼");
+        verifyNoInteractions(openAiClient);
+    }
+
+    @Test
+    void 날_제목_말_알아듣기() {
+        assertThat(ItineraryChatEditService.dayTitle("2일차 제목 지브리 파크로 바꿔줘"))
+                .isEqualTo(new ItineraryChatEditService.DayTitle(2, "지브리 파크"));
+        assertThat(ItineraryChatEditService.dayTitle("3일차 제목을 '교토 산책'으로 해주세요"))
+                .isEqualTo(new ItineraryChatEditService.DayTitle(3, "교토 산책"));
+        assertThat(ItineraryChatEditService.dayTitle("day1 제목 원래대로 바꿔줘"))
+                .isEqualTo(new ItineraryChatEditService.DayTitle(1, null));
+        assertThat(ItineraryChatEditService.dayTitle("2일차 지브리 파크로 바꿔줘")).isNull();
+        assertThat(ItineraryChatEditService.dayTitle("2일차 제목 도쿄타워로 가는 날로 바꿔줘").title()).isEqualTo("도쿄타워로 가는 날");
+    }
 }

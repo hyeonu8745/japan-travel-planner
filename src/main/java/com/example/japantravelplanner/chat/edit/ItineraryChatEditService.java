@@ -181,6 +181,27 @@ public class ItineraryChatEditService {
             Outcome reply = linked;
             return writeTransaction.execute(status -> save(tripId, content, reply));
         }
+        // 날 제목 바꾸기 (11-30): "2일차 제목 지브리파크로" — AI 없이 바로 바꾼다 (되돌리기 가능)
+        DayTitle title = dayTitle(content);
+        if (title != null) {
+            Outcome renamed;
+            try {
+                ItineraryResponseDto result = koreanNames.fill(
+                        stopEditService.renameDay(userId, tripId, title.day(), title.title(), snapshot.version()));
+                renamed = Outcome.applied(title.title() == null
+                        ? "DAY" + title.day() + " 제목을 지역 이름으로 되돌렸어요."
+                        : "DAY" + title.day() + " 제목을 '" + title.title() + "'(으)로 바꿨어요.", result, snapshot.version());
+            } catch (BadRequestException | NotFoundException | ConflictException e) {
+                renamed = Outcome.reply(e.getMessage());
+            }
+            Outcome reply = renamed;
+            return writeTransaction.execute(status -> save(tripId, content, reply));
+        }
+        if (snapshot.pending() == null && content != null && content.contains("제목")) {
+            return writeTransaction.execute(status -> save(tripId, content,
+                    Outcome.reply("날 제목은 \"2일차 제목 지브리 파크로\"처럼 몇 일차와 새 제목을 같이 말씀해 주세요. "
+                            + "\"2일차 제목 원래대로\"라고 하면 지역 이름으로 돌아가요.")));
+        }
         // 포스터는 채팅으로 만들지 않고 포스터 화면으로 안내한다 (AI 없이. 채팅으로 포스터 만들기는 아직 없다)
         if (snapshot.pending() == null && isPosterRequest(content)) {
             return writeTransaction.execute(status -> save(tripId, content, Outcome.reply(POSTER_GUIDE)));
@@ -196,7 +217,8 @@ public class ItineraryChatEditService {
             Matcher day = DAY_ONLY.matcher(content.strip());
             if (day.matches()) command = new EditCommand("ADD", null, null, Integer.parseInt(day.group(2)), null, null, null, "");
         }
-        if (command == null) command = askAi(snapshot, content);
+        if (command == null) command = onlyCommand(snapshot, content);
+        if (command == null) command = onlyGuard(snapshot, askAi(snapshot, content), content);
 
         Outcome outcome;
         try {
@@ -276,11 +298,12 @@ public class ItineraryChatEditService {
                     command.afterRef(), command.slot());
         }
         // 한 메시지에 여러 변경 (11-29): 하나씩 정해서 한 번에 확인받는다
-        if (command.hasMore() && !List.of("CONFIRM", "CANCEL", "CHOOSE", "UNDO", "OTHER").contains(intent)) {
+        if (command.hasMore() && !List.of("CONFIRM", "CANCEL", "CHOOSE", "UNDO", "OTHER", "ONLY").contains(intent)) {
             return proposeBatch(userId, tripId, snapshot, command);
         }
         return switch (intent) {
             case "UNDO" -> proposeUndo(snapshot);
+            case "ONLY" -> proposeOnly(snapshot, command);
             case "CONFIRM" -> confirm(userId, tripId, snapshot, pending);
             case "CHOOSE" -> choose(userId, tripId, snapshot, pending, command.choiceIndex());
             case "CANCEL" -> Outcome.reply(pending == null ? "알겠어요." : "알겠어요, 그대로 둘게요.");
@@ -549,6 +572,154 @@ public class ItineraryChatEditService {
         return Outcome.reply(what + "을 되돌려 버전 " + restoreTo + " 일정으로 돌아갈까요? 지금 일정도 변경 이력에 남아요.", pending);
     }
 
+    // ===================== 그날은 한 곳만 (11-30) =====================
+
+    /** 하루를 다 쓰는 곳 (테마파크·놀이공원·동물원 등): 점심도 안에서 먹는다고 보고 머무는 시간을 길게 */
+    private static final Pattern FULL_DAY = Pattern.compile("테마파크|놀이공원|amusement_park|theme_park|water_park|동물원|zoo|수족관|aquarium|파크|パーク|ユニバーサル|유니버설|USJ|ディズニー|디즈니|ランド|랜드",
+            Pattern.CASE_INSENSITIVE);
+    static final int FULL_DAY_STAY = 360;
+    static final int ONLY_STAY = 180;
+
+    /**
+     * "그날은 지브리 파크만": 그날 다른 관광지·카페를 빼고 그곳 머무는 시간을 늘린다. 저녁은 둔다.
+     * 하루를 다 쓰는 곳이면 점심도 빼고(안에서) 6시간, 아니면 점심은 두고 3시간. 한 번에 확인받는다 (여러 변경과 같은 방식)
+     */
+    private Outcome proposeOnly(Snapshot snapshot, EditCommand command) {
+        StopRef keep = snapshot.refs().get(normalizeRef(command.stopRef()));
+        if (keep == null) return Outcome.reply("그날 남길 곳을 찾지 못했어요. 몇 일차의 어떤 장소인지 알려주세요.");
+        if (keep.type() != StopType.ATTRACTION) return Outcome.reply("관광지 하나만 남기는 것만 할 수 있어요.");
+        DayView day = snapshot.day(keep.day());
+        boolean fullDay = FULL_DAY.matcher(keep.name() + " " + keep.detail()).find();
+        List<PendingEdit.Item> items = new ArrayList<>();
+        List<String> removed = new ArrayList<>();
+        for (StopRef s : day.stops()) {
+            if (s == keep) continue;
+            boolean drop = s.type() == StopType.ATTRACTION || s.type() == StopType.CAFE || (fullDay && s.type() == StopType.LUNCH);
+            if (!drop) continue;
+            items.add(new PendingEdit.Item(PendingEdit.DELETE, s.day(), s.key(), null, null, null, null,
+                    "DAY" + s.day() + " '" + s.name() + "' 빼기"));
+            removed.add(s.name());
+        }
+        int stay = fullDay ? FULL_DAY_STAY : ONLY_STAY;
+        items.add(new PendingEdit.Item(STAY, keep.day(), keep.key(), null, null, (long) stay, null,
+                "'" + keep.name() + "' 머무는 시간 " + (stay / 60) + "시간"));
+        StringBuilder sb = new StringBuilder("DAY" + keep.day() + "는 '" + keep.name() + "' 하나만 가는 날로 바꿀까요?\n");
+        sb.append(removed.isEmpty() ? "- 뺄 곳은 없어요.\n" : "- 빼는 곳: " + String.join(", ", removed) + "\n");
+        sb.append("- '").append(keep.name()).append("'에 ").append(stay / 60).append("시간 머물러요")
+                .append(fullDay ? " (점심은 안에서 드시는 걸로 봤어요)" : "").append(".\n");
+        sb.append("- 저녁은 그대로 둬요. 머무는 시간은 일정 화면에서 바꿀 수 있어요.");
+        PendingEdit pending = new PendingEdit(PendingEdit.BATCH, snapshot.version(), null, null, null, null, List.of(),
+                null, null, null, null, items);
+        return Outcome.reply(sb.toString(), pending);
+    }
+
+    static final String STAY = "STAY";
+
+    /** "2일차 제목(을/도) 지브리파크로 (바꿔줘)", "DAY2 제목 원래대로" */
+    private static final Pattern TITLE = Pattern.compile(
+            "^\\s*(?:day\\s*)?([1-9])\\s*(?:일\\s*차|일째|번째\\s*날|날)?\\s*(?:의|은|는|에)?\\s*(?:날\\s*)?제목(?:\\s*(?:을|은|는|도|를|이)\\s+|\\s*)"
+                    + "[\"'“‘]?(.{1,30}?)[\"'”’]?\\s*(?:으로|로)\\s*(?:바꿔|바꾸|바꿀|변경|수정|정해|해|고쳐|하자|할래)?\\s*(?:줘|주세요|줄래|줄래요|주라|요|해줘|해 줘|해주세요)?[\\s.!~?]*$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern TITLE_RESET = Pattern.compile("^(원래|원래대|원래대로|처음|처음대|처음대로|기본|기본값|지역\\s*이름)$");
+
+    record DayTitle(int day, String title) {
+    }
+
+    /** 날 제목 바꾸기 말이면 (날, 제목). 제목이 "원래대로" 등이면 title = null (지역 이름으로) */
+    static DayTitle dayTitle(String content) {
+        if (content == null) return null;
+        Matcher m = TITLE.matcher(content.strip());
+        if (!m.matches()) return null;
+        String t = m.group(2).strip();
+        if (t.isEmpty()) return null;
+        return new DayTitle(Integer.parseInt(m.group(1)), TITLE_RESET.matcher(t).matches() ? null : t);
+    }
+
+    /** "○○만 갈 거야·갔다가·보고" (빼라는 말은 없음) — AI 가 DELETE 로 읽던 말 (11-30) */
+    private static final Pattern ONLY_WORDS = Pattern.compile("만\\s*(가|갈|갔|가고|가서|다녀|들르|들를|보|볼|봤|있|놀|즐기|하루)");
+    private static final Pattern DELETE_WORDS = Pattern.compile("빼|빠지|지워|지우|삭제|없애|취소|안\\s*갈|안\\s*가|말고|제외");
+    private static final Pattern DAY_IN_TEXT = Pattern.compile("([1-9])\\s*(일\\s*차|일째|번째\\s*날|day)", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ONLY_NAME = Pattern.compile("([^\\s,.!?]+(?:\\s[^\\s,.!?]+)?)만\\s*(가|갈|갔|다녀|들르|들를|보|볼|봤|있|놀|즐기|하루)");
+
+    /**
+     * "그날은 ○○만" 꼴이면 AI 없이: 말 속에 "이름+만" 으로 나온 관광지 하나 (말에 날이 있으면 그날에서).
+     * 그 이름이 그날 일정에 없으면 다른 곳을 빼지 않고 어떻게 할지 안내한다 (11-30: 이미 빠진 곳을 두고 나머지를 다 빼던 것)
+     */
+    static EditCommand onlyCommand(Snapshot snapshot, String content) {
+        if (content == null || !isOnlyTalk(content)) return null;
+        String text = squeeze(content);
+        Matcher dm = DAY_IN_TEXT.matcher(content);
+        Integer day = dm.find() ? Integer.parseInt(dm.group(1)) : null;
+        StopRef found = null;
+        StopRef elsewhere = null;
+        for (StopRef s : snapshot.refs().values()) {
+            if (s.type() != StopType.ATTRACTION) continue;
+            String name = squeeze(s.name());
+            if (name.length() < 2 || !text.contains(name + "만")) continue;
+            if (day != null && s.day() != day) {
+                elsewhere = s;
+                continue;
+            }
+            if (found != null && found.day() != s.day()) return null;    // 여러 날에 같은 이름 → AI 에 맡김
+            found = s;
+        }
+        Matcher nm = ONLY_NAME.matcher(content);
+        String name = nm.find() ? stripDayWords(nm.group(1)) : null;
+        if (found == null && elsewhere == null && name != null && squeeze(name).length() >= 2) {
+            // "지브리만" 처럼 이름 일부만 말한 경우: 그 글자가 든 관광지가 하나면 그곳
+            String part = squeeze(name);
+            List<StopRef> partial = snapshot.refs().values().stream()
+                    .filter(s -> s.type() == StopType.ATTRACTION && (day == null || s.day() == day))
+                    .filter(s -> squeeze(s.name()).contains(part)).toList();
+            if (partial.size() == 1) found = partial.get(0);
+            else if (partial.size() > 1) return null;
+        }
+        if (found != null) return new EditCommand("ONLY", found.ref(), null, found.day(), null, null, null, "");
+        if (elsewhere != null) {
+            return clarify("'" + elsewhere.name() + "'은(는) 지금 DAY" + elsewhere.day() + "에 있어요. DAY" + day
+                    + "로 옮기려면 \"" + elsewhere.name() + " DAY" + day + "로 옮겨줘\"라고 말씀해 주시고, 옮긴 뒤에 다시 \"그날은 "
+                    + elsewhere.name() + "만\"이라고 해 주세요.");
+        }
+        return clarify(missingOnly(name, day));
+    }
+
+    /** AI 가 "○○만 갈 거야" 를 빼기로 읽었으면 바로잡는다: 그 이름이 일정에 있으면 ONLY, 없으면 아무것도 빼지 않고 안내 */
+    static EditCommand onlyGuard(Snapshot snapshot, EditCommand command, String content) {
+        if (command == null || content == null || !isOnlyTalk(content)) return command;
+        boolean deletes = "DELETE".equals(command.intent())
+                && (!command.hasMore() || command.steps().stream().allMatch(st -> "DELETE".equals(st.intent())));
+        if (!deletes) return command;
+        StopRef ref = snapshot.refs().get(normalizeRef(command.stopRef()));
+        log.info("[ChatEdit] DELETE → ONLY (\"만 가\" 말)");
+        if (ref != null && ref.type() == StopType.ATTRACTION && !command.hasMore()) {
+            return new EditCommand("ONLY", command.stopRef(), null, ref.day(), null, null, null, "");
+        }
+        Matcher dm = DAY_IN_TEXT.matcher(content);
+        Matcher nm = ONLY_NAME.matcher(content);
+        return clarify(missingOnly(nm.find() ? stripDayWords(nm.group(1)) : null, dm.find() ? Integer.parseInt(dm.group(1)) : null));
+    }
+
+    private static String missingOnly(String name, Integer day) {
+        String place = name == null || name.isBlank() ? "그곳" : "'" + name + "'";
+        return place + "이(가) 지금 " + (day == null ? "일정" : "DAY" + day + " 일정") + "에 없어서 다른 곳은 그대로 뒀어요. "
+                + "방금 뺀 거라면 \"되돌려줘\"라고 해 주시고, 새로 넣으려면 구글 지도 링크를 붙여 주세요. "
+                + "넣은 뒤에 다시 \"그날은 " + (name == null || name.isBlank() ? "○○" : name) + "만\"이라고 하면 하루를 그곳으로 맞춰 드릴게요.";
+    }
+
+    private static String stripDayWords(String s) {
+        return s.replaceAll("^.*?([1-9]\\s*(일\\s*차|일째|번째\\s*날)(은|는|에|에는)?\\s*)", "")
+                .replaceAll("^(그날은|그날|그\\s*날은|이날은)\\s*", "").strip();
+    }
+
+    private static EditCommand clarify(String question) {
+        return new EditCommand("OTHER", null, null, null, null, null, question, "");
+    }
+
+    private static boolean isOnlyTalk(String content) {
+        return ONLY_WORDS.matcher(content).find() && !DELETE_WORDS.matcher(content).find();
+    }
+
     // ===================== 구글 지도 링크 (11-30) =====================
 
     /**
@@ -571,6 +742,14 @@ public class ItineraryChatEditService {
 
         // 링크 말고 남은 말 → 명령 (날·바꿀 항목)
         String rest = URL.matcher(content).replaceAll(" ").strip();
+        // "2일차 (링크) 여기만 / 여기 갔다가 숙소로" → 그날을 이곳 하나로 (11-30)
+        if (PlaceItem_ATTRACTION.equals(kind) && isLinkOnlyTalk(rest)) {
+            Matcher dm = DAY_IN_TEXT.matcher(rest);
+            if (dm.find() && snapshot.day(Integer.parseInt(dm.group(1))) != null) {
+                String category = place.category() == null ? "" : place.category();
+                return proposeLinkOnly(snapshot, item, Integer.parseInt(dm.group(1)), name, category);
+            }
+        }
         EditCommand command = rest.length() < 2 ? null : askAi(snapshot, rest + " [링크 장소: " + name + "]");
         if (command != null && "REPLACE".equals(command.intent())) {
             StopRef stop = snapshot.refs().get(normalizeRef(command.stopRef()));
@@ -589,6 +768,50 @@ public class ItineraryChatEditService {
                 null, null, kind, null, List.of(item));
         return Outcome.reply("링크 장소: " + name + warn + "\n몇 일차에 넣을까요? (예: \"3일차\", \"2일차 점심으로\")", pending);
     }
+
+    /** 링크와 같이 온 "여기만·여기 갔다가 (숙소로) 돌아와서" (빼라는 말 없음) */
+    private static final Pattern LINK_ONLY = Pattern.compile(
+            "(여기|거기|저기|이곳|그곳|이\\s*곳|그\\s*곳)\\s*(만|갔다|다녀|가서|하루|종일)|하루\\s*종일|만\\s*(가|갈|갔|다녀|보|볼|있|놀)");
+
+    static boolean isLinkOnlyTalk(String rest) {
+        return rest != null && LINK_ONLY.matcher(rest).find() && !DELETE_WORDS.matcher(rest).find();
+    }
+
+    /** 링크 장소를 그날 넣고, 그날 다른 관광지·카페(하루짜리면 점심도)를 빼고, 그곳에 오래 머물게 — 한 번에 확인 */
+    private Outcome proposeLinkOnly(Snapshot snapshot, PendingEdit.Item link, int day, String name, String category) {
+        DayView view = snapshot.day(day);
+        boolean fullDay = FULL_DAY.matcher(name + " " + category).find();
+        List<PendingEdit.Item> items = new ArrayList<>();
+        boolean already = view.stops().stream().anyMatch(s -> s.key().equals(link.key()));
+        if (!already) {
+            items.add(new PendingEdit.Item(ADD_PLACE, day, link.key(), null, null, link.optionId(), PlaceItem_ATTRACTION,
+                    "DAY" + day + " '" + name + "' 넣기"));
+        }
+        List<String> removed = new ArrayList<>();
+        for (StopRef s : view.stops()) {
+            if (s.key().equals(link.key())) continue;
+            boolean drop = s.type() == StopType.ATTRACTION || s.type() == StopType.CAFE || (fullDay && s.type() == StopType.LUNCH);
+            if (!drop) continue;
+            items.add(new PendingEdit.Item(PendingEdit.DELETE, day, s.key(), null, null, null, null,
+                    "DAY" + day + " '" + s.name() + "' 빼기"));
+            removed.add(s.name());
+        }
+        int stay = fullDay ? FULL_DAY_STAY : ONLY_STAY;
+        items.add(new PendingEdit.Item(STAY, day, link.key(), null, null, (long) stay, null,
+                "'" + name + "' 머무는 시간 " + (stay / 60) + "시간"));
+        String warn = link.label().contains("\n") ? link.label().substring(link.label().indexOf('\n')) : "";
+        StringBuilder sb = new StringBuilder("DAY" + day + "는 '" + name + "' 하나만 가는 날로 바꿀까요?\n");
+        sb.append(removed.isEmpty() ? "- 뺄 곳은 없어요.\n" : "- 빼는 곳: " + String.join(", ", removed) + "\n");
+        sb.append("- '").append(name).append("'에 ").append(stay / 60).append("시간 머물러요")
+                .append(fullDay ? " (점심은 안에서 드시는 걸로 봤어요)" : "").append(".\n");
+        sb.append("- 저녁은 그대로 둬요. 저녁 장소를 숙소 근처로 바꾸려면 \"저녁 숙소 근처로 바꿔줘\"라고 해 주세요.");
+        sb.append(warn);
+        PendingEdit pending = new PendingEdit(PendingEdit.BATCH, snapshot.version(), null, null, null, null, List.of(),
+                null, null, null, null, items);
+        return Outcome.reply(sb.toString(), pending);
+    }
+
+    static final String ADD_PLACE = "ADD_PLACE";
 
     private static final String PlaceItem_ATTRACTION = com.example.japantravelplanner.place.PlaceItem.ATTRACTION;
 
@@ -830,10 +1053,20 @@ public class ItineraryChatEditService {
 
     /** 변경 하나를 지금 일정에 적용 (항목을 종류:id 로 다시 찾는다) */
     private ItineraryResponseDto applyItem(Long userId, Long tripId, Snapshot now, PendingEdit.Item item) {
+        if (ADD_PLACE.equals(item.kind())) {
+            DayView view = now.day(item.day());
+            if (view == null) throw new NotFoundException("그 날을 찾지 못했어요.");
+            boolean google = item.key().startsWith("G:");
+            return stopEditService.addPlace(userId, tripId, item.day(),
+                    new com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto(google ? "GOOGLE" : "OUR_DATA",
+                            "ATTRACTION", google ? null : item.optionId(), google ? item.key().substring(2) : null, null,
+                            view.defaultAddPosition(), null, now.version()));
+        }
         StopRef stop = item.key() == null ? null : now.find(item.day(), item.key());
         if (item.key() != null && stop == null) throw new NotFoundException("일정에서 그 항목을 찾지 못했어요.");
         return switch (item.kind()) {
             case PendingEdit.DELETE -> stopEditService.deleteStop(userId, tripId, stop.stopId());
+            case STAY -> stopEditService.setStay(userId, tripId, stop.stopId(), item.optionId().intValue(), now.version());
             case PendingEdit.REPLACE_MEAL -> editService.replace(userId, tripId, stop.stopId(), item.optionId());
             case PendingEdit.REPLACE_ATTRACTION -> attractionEditService.replace(userId, tripId, stop.stopId(), item.optionId());
             case PendingEdit.MOVE -> {

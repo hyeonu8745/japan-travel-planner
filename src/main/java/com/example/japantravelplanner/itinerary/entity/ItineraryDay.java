@@ -45,6 +45,10 @@ public class ItineraryDay {
     @Column(name = "window_end")
     private LocalTime windowEnd;
 
+    // 사용자가 정한 날 제목 (11-30, 최대 30자). 비어 있으면 지역 이름. 일정을 새로 만들면 비워진다
+    @Column(length = 40)
+    private String title;
+
     // AI가 쓴 하루 설명. 생성에 실패했거나 규칙을 어겨서 버려졌으면 null
     @Column(length = 1000)
     private String description;
@@ -79,6 +83,11 @@ public class ItineraryDay {
         day.dropped.addAll(dropped);
         day.warnings.addAll(warnings);
         return day;
+    }
+
+    /** 날 제목 정하기 (null 이면 지역 이름으로 되돌림) */
+    public void rename(String title) {
+        this.title = title == null || title.isBlank() ? null : title.strip();
     }
 
     /** 항목을 이 날에 붙인다 */

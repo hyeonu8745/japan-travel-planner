@@ -81,7 +81,8 @@ public record ItineraryResponseDto(
             List<String> warnings,
             List<TripZone> zones,     // 그날 실제로 도는 지역 (중심 지역 먼저, 관광지 위치로 계산). 하루에 두 지역일 수 있다
             String zonesLabel,        // zones를 한 줄로 ("아사쿠사·우에노 + 아키하바라·간다")
-            List<TransferDto> transfers   // 공항 이동 (첫날·마지막 날, 비행기 시각이 있을 때만. 없으면 빈 목록)
+            List<TransferDto> transfers,  // 공항 이동 (첫날·마지막 날, 비행기 시각이 있을 때만. 없으면 빈 목록)
+            String title              // 사용자가 정한 날 제목 (11-30, 없으면 null). 있으면 zoneLabel·zonesLabel 도 이 제목
     ) {
     }
 
@@ -294,7 +295,7 @@ public record ItineraryResponseDto(
                                     ? alt.withNameKo(restaurantNames.get(alt.id())) : alt)
                             .toList());
                 }).toList(),
-                day.dropped(), day.warnings(), day.zones(), day.zonesLabel(), day.transfers())).toList();
+                day.dropped(), day.warnings(), day.zones(), day.zonesLabel(), day.transfers(), day.title())).toList();
         return new ItineraryResponseDto(id, tripId, version, source, changeNote, krwPerYen, createdAt, accommodation, newDays,
                 exchangeRate);
     }
@@ -439,22 +440,59 @@ public record ItineraryResponseDto(
     private static DayDto toDay(ItineraryDay day, Function<String, List<String>> typeLabels,
                                 Map<Long, Restaurant> alternatives, ReasonContext reasons, List<TransferDto> transfers,
                                 Map<ItineraryStop, TravelDto> travels) {
-        return new DayDto(day.getDayNumber(), day.getDate(), day.getZone(), day.getZone().getLabel(),
+        List<TripZone> zones = zonesOf(day);
+        List<String> outside = outsidePlaces(day);
+        boolean onlyOutside = !outside.isEmpty() && !hasZoneAttraction(day);
+        String zonesLabel = onlyOutside ? String.join("·", outside)
+                : outside.isEmpty() ? TripZone.labelOf(zones) : TripZone.labelOf(zones) + " + " + String.join("·", outside);
+        String custom = day.getTitle();
+        if (custom != null) zonesLabel = custom;
+        return new DayDto(day.getDayNumber(), day.getDate(), day.getZone(),
+                custom != null ? custom : onlyOutside ? String.join("·", outside) : day.getZone().getLabel(),
                 day.getWindowStart(), day.getWindowEnd(), day.getDescription(),
                 day.getStops().stream().map(stop -> toStop(stop, day.getDate(), typeLabels, alternatives, reasons,
                         travels.get(stop))).toList(),
                 day.getDropped().stream().map(ItineraryResponseDto::toDropped).toList(),
-                List.copyOf(day.getWarnings()), zonesOf(day), TripZone.labelOf(zonesOf(day)), transfers);
+                List.copyOf(day.getWarnings()), zones, zonesLabel, transfers, custom);
+    }
+
+    /**
+     * 그날 관광지로 넣은 구글 장소 중 어느 지역 반경에도 없는 곳의 이름 (11-30: 지브리 파크만 가는 날 제목이 예전 지역 이름 그대로였다).
+     * 지역 반경 안에 있는 구글 장소는 zonesOf 가 그 지역으로 센다
+     */
+    static List<String> outsidePlaces(ItineraryDay day) {
+        List<String> names = new java.util.ArrayList<>();
+        for (ItineraryStop stop : day.getStops()) {
+            if (stop.getType() != StopType.ATTRACTION || !stop.isGooglePlace()) continue;
+            org.locationtech.jts.geom.Point p = stop.placeLocation();
+            if (p != null && TripZone.nearest(p.getY(), p.getX()).isPresent()) continue;
+            String name = stop.getPlaceNameKo() != null && !stop.getPlaceNameKo().isBlank() ? stop.getPlaceNameKo() : stop.getPlaceName();
+            if (name != null && !names.contains(name)) names.add(name);
+        }
+        return names;
+    }
+
+    /** 그날 지역 안 관광지가 하나라도 있는지 (우리 데이터 관광지 또는 지역 반경 안 구글 장소) */
+    private static boolean hasZoneAttraction(ItineraryDay day) {
+        return day.getStops().stream().filter(stop -> stop.getType() == StopType.ATTRACTION).anyMatch(stop -> {
+            if (stop.isGooglePlace()) {
+                org.locationtech.jts.geom.Point p = stop.placeLocation();
+                return p != null && TripZone.nearest(p.getY(), p.getX()).isPresent();
+            }
+            return stop.getAttraction() != null;
+        });
     }
 
     /** 그날 도는 지역: 관광지 위치의 지역 (중심 지역에 관광지가 있으면 맨 앞, 관광지가 없으면 중심 지역) */
     static List<TripZone> zonesOf(ItineraryDay day) {
         List<TripZone> stopZones = new java.util.ArrayList<>();
         day.getStops().stream()
-                .filter(stop -> stop.getType() == StopType.ATTRACTION && stop.getAttraction() != null
-                        && stop.getAttraction().getLocation() != null)
-                .forEach(stop -> TripZone.nearest(stop.getAttraction().getLocation().getY(),
-                        stop.getAttraction().getLocation().getX()).ifPresent(stopZones::add));
+                .filter(stop -> stop.getType() == StopType.ATTRACTION)
+                .forEach(stop -> {
+                    org.locationtech.jts.geom.Point p = stop.isGooglePlace() ? stop.placeLocation()
+                            : stop.getAttraction() == null ? null : stop.getAttraction().getLocation();
+                    if (p != null) TripZone.nearest(p.getY(), p.getX()).ifPresent(stopZones::add);
+                });
         return TripZone.visited(day.getZone(), stopZones);
     }
 

@@ -741,4 +741,20 @@ class ItineraryStopEditServiceTest {
 
         org.assertj.core.api.Assertions.assertThatCode(() -> service.addCandidates(USER_ID, TRIP_ID, 1, 0)).doesNotThrowAnyException();
     }
+
+    @Test
+    void 날_제목을_바꾸면_항목은_그대로_새_버전이고_다른_수정에도_제목이_남는다() {
+        service.renameDay(USER_ID, TRIP_ID, 1, " 지브리 파크 ", null);
+
+        Itinerary saved = savedItinerary();
+        assertThat(saved.getDays().get(0).getTitle()).isEqualTo("지브리 파크");
+        assertThat(saved.getChangeNote()).isEqualTo("DAY1 제목: 지브리 파크");
+        assertThat(saved.getDays().get(0).getStops()).hasSize(latest.getDays().get(0).getStops().size());
+        assertThat(saved.getDays().stream().skip(1).allMatch(d -> d.getTitle() == null)).isTrue();
+
+        // 제목이 있는 날을 고쳐도 제목은 그대로
+        ItineraryDay copied = DayCopies.emptyCopy(saved.getDays().get(0), null, List.of(), List.of());
+        assertThat(copied.getTitle()).isEqualTo("지브리 파크");
+        assertThatThrownBy(() -> service.renameDay(USER_ID, TRIP_ID, 1, "가".repeat(31), null)).hasMessageContaining("30자");
+    }
 }

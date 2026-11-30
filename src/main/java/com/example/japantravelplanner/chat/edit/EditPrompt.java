@@ -16,7 +16,7 @@ final class EditPrompt {
     }
 
     static final List<String> INTENTS = List.of(
-            "REPLACE", "DELETE", "MOVE", "ADD", "UNDO", "CONFIRM", "CANCEL", "CHOOSE", "OTHER");
+            "REPLACE", "DELETE", "MOVE", "ADD", "ONLY", "UNDO", "CONFIRM", "CANCEL", "CHOOSE", "OTHER");
 
     static final List<String> SLOTS = List.of("ATTRACTION", "LUNCH", "DINNER", "CAFE");
     static final List<String> STEP_INTENTS = List.of("REPLACE", "DELETE", "MOVE", "ADD");
@@ -38,6 +38,8 @@ final class EditPrompt {
             - ADD: 하나 넣기. day = 날짜 번호, slot = 넣을 것(ATTRACTION 관광지 · LUNCH 점심 · DINNER 저녁 · CAFE 카페, 관광지면 ATTRACTION),
               target = 원하는 것(예: "정원", "라멘", "디저트 카페", 없으면 null), after_ref = 이 항목 뒤에 (모르면 null).
             - UNDO: 방금 바꾼 것을 되돌리기 ("방금 거 취소해줘", "아까대로 돌려줘", "원래대로").
+            - ONLY: 그날은 그 한 곳만 가겠다는 말 ("그날은 지브리 파크만 갔다가 돌아와서 저녁 먹을래", "3일차는 USJ만").
+              stop_ref = 남길 항목. 그곳을 빼라는 말이 아니다. DELETE 로 바꾸지 않는다.
             - CONFIRM: [대기 중인 변경]에 대해 "네", "좋아요", "그렇게 해줘", "거기에 넣어줘", "그걸로 바꿔줘"처럼 동의.
               [대기 중인 변경]이 있고 사용자가 새로운 장소·날짜·음식을 말하지 않고 그 변경을 하라고만 하면 REPLACE·ADD를 다시 만들지 말고 CONFIRM으로 한다.
             - CANCEL: [대기 중인 변경]을 하지 말라는 말, 또는 "됐어요", "그대로 둘게요".

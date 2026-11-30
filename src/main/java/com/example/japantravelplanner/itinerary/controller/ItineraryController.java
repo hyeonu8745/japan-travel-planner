@@ -228,6 +228,14 @@ public class ItineraryController {
         return koreanNames.fill(stopEditService.setStay(userId, tripId, stopId, request.minutes(), request.version()));
     }
 
+    /** 날 제목 바꾸기 (11-30). 비우면 지역 이름으로. 항목·시각은 그대로 새 버전 */
+    @PutMapping("/days/{dayNumber}/title")
+    public ItineraryResponseDto renameDay(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,
+                                          @PathVariable int dayNumber,
+                                          @Valid @RequestBody com.example.japantravelplanner.itinerary.dto.DayTitleRequestDto request) {
+        return koreanNames.fill(stopEditService.renameDay(userId, tripId, dayNumber, request.title(), request.version()));
+    }
+
     /** 동선 정리: 식당·카페 자리는 그대로, 그 사이 관광지 순서를 가장 짧게. 이미 가장 짧으면 400 */
     @PostMapping("/days/{dayNumber}/optimize")
     public ItineraryResponseDto optimize(@AuthenticationPrincipal Long userId, @PathVariable Long tripId,

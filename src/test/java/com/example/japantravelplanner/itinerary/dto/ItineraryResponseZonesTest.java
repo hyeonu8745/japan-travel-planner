@@ -52,4 +52,35 @@ class ItineraryResponseZonesTest {
                 .containsExactly(TripZone.GINZA_TOKYO, TripZone.ROPPONGI_TOWER);
         assertThat(TripZone.visited(TripZone.ASAKUSA_UENO, List.of())).containsExactly(TripZone.ASAKUSA_UENO);
     }
+
+    private static ItineraryStop google(int order, String nameKo, double lat, double lng) {
+        return ItineraryStop.builder().stopOrder(order).type(StopType.ATTRACTION).placeId("ChIJ" + order)
+                .placeName(nameKo).placeNameKo(nameKo).placeCategory("amusement_park").placeLat(lat).placeLng(lng)
+                .arrivalTime(LocalTime.of(10, 0)).departureTime(LocalTime.of(16, 0)).stayMinutes(360)
+                .travelMode(LegMode.TRANSIT).travelMinutes(40).travelDistanceMeters(15000).build();
+    }
+
+    @Test
+    void 지역_밖_구글_장소만_가는_날은_제목이_그_장소_이름() {
+        // 11-30: "지브리 파크만" 으로 바꾼 날 제목이 예전 지역 이름(사카에 등) 그대로였다
+        assertThat(TripZone.nearest(35.1716, 137.0857)).isEmpty();
+        ItineraryDay day = ItineraryDay.create(2, LocalDate.of(2026, 10, 14), TripZone.ASAKUSA_UENO,
+                null, null, null, List.of(), List.of());
+        day.addStop(google(1, "지브리 파크", 35.1716, 137.0857));
+
+        assertThat(ItineraryResponseDto.outsidePlaces(day)).containsExactly("지브리 파크");
+
+        day.addStop(stop(2, "浅草寺", 35.7148, 139.7967));
+        assertThat(ItineraryResponseDto.outsidePlaces(day)).containsExactly("지브리 파크");
+        assertThat(ItineraryResponseDto.zonesOf(day)).containsExactly(TripZone.ASAKUSA_UENO);
+    }
+
+    @Test
+    void 지역_안_구글_장소는_그_지역으로_센다() {
+        ItineraryDay day = ItineraryDay.create(1, LocalDate.of(2026, 10, 13), TripZone.GINZA_TOKYO,
+                null, null, null, List.of(), List.of());
+        day.addStop(google(1, "어딘가", 35.7148, 139.7967));
+        assertThat(ItineraryResponseDto.zonesOf(day)).containsExactly(TripZone.ASAKUSA_UENO);
+        assertThat(ItineraryResponseDto.outsidePlaces(day)).isEmpty();
+    }
 }
