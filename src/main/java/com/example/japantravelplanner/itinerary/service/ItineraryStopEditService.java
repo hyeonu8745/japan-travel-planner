@@ -593,7 +593,7 @@ public class ItineraryStopEditService {
             List<ScoredAttraction> found = findCandidates(ctx, anchor(ctx, position)).stream()
                     .limit(CANDIDATE_LIMIT).toList();
             List<Slot> currentSlots = day.getStops().stream().map(Slot::of).toList();
-            int baselineEnd = lastDepartureMinutes(retime(ctx, currentSlots));
+            int baselineEnd = lastDepartureMinutes(retime(ctx, currentSlots), day.getWindowStart());
 
             // 앞 장소(맨 앞이면 숙소)에서 각 후보까지의 이동 (이동 시간 표는 한 번만 만든다)
             TravelPoint previous = position > 0 ? pointOf(currentSlots.get(position - 1)) : ctx.hotel();
@@ -613,7 +613,7 @@ public class ItineraryStopEditService {
                         a.getRating(), a.getReviewCnt(), a.getAddress(), a.getWard(), a.getPlaceId(),
                         GeoUtils.lat(a.getLocation()), GeoUtils.lng(a.getLocation()), stay,
                         new ItineraryResponseDto.TravelDto(leg.mode(), leg.minutes(), leg.distanceMeters(), leg.estimated()),
-                        lastDepartureMinutes(retimed) - baselineEnd, retimed.warnings().isEmpty(),
+                        lastDepartureMinutes(retimed, day.getWindowStart()) - baselineEnd, retimed.warnings().isEmpty(),
                         found.get(i).zone() == day.getZone(), a.getNameKo(),
                     a.isMustSee(), ItineraryResponseDto.PhotoDto.of(a.getPhoto())));
             }
@@ -867,8 +867,11 @@ public class ItineraryStopEditService {
         return StayTimes.of(attraction, trip.getTravelPace().getStayMultiplier());
     }
 
-    /** 마지막 항목을 떠나는 시각(하루 분) */
-    private static int lastDepartureMinutes(Retimed retimed) {
+    /** 마지막 항목을 떠나는 시각(하루 분). 빈 날(직접 짜기)이면 그날 시작 시각 (11-30: 빈 날 추천에서 500 이던 것) */
+    private static int lastDepartureMinutes(Retimed retimed, LocalTime emptyDay) {
+        if (retimed.stops().isEmpty()) {
+            return emptyDay == null ? 0 : (int) Duration.between(LocalTime.MIDNIGHT, emptyDay).toMinutes();
+        }
         LocalTime last = retimed.stops().get(retimed.stops().size() - 1).departure();
         return (int) Duration.between(LocalTime.MIDNIGHT, last).toMinutes();
     }

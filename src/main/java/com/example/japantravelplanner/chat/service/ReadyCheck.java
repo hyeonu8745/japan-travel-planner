@@ -13,13 +13,15 @@ import java.util.Set;
  */
 final class ReadyCheck {
 
-    /** 음식과 분위기·이동을 다 들었으면 이 횟수부터 준비 */
+    /** 음식과 이동(또는 가고 싶은 곳)을 다 들었으면 이 횟수부터 준비 */
     static final int ENOUGH_TURNS = 4;
     /** 무엇을 들었든 이 횟수가 되면 준비 ("없어요"만 답한 경우 등) */
     static final int MAX_TURNS = 7;
 
     private static final Set<ConstraintCategory> FOOD = Set.of(ConstraintCategory.FOOD_PREFER, ConstraintCategory.FOOD_AVOID);
-    private static final Set<ConstraintCategory> FEEL = Set.of(ConstraintCategory.ATMOSPHERE, ConstraintCategory.MOBILITY);
+    // 분위기는 묻지 않게 됐다 (11-30). 이동·꼭 가고 싶은 곳(날짜별 요청·그 외) 중 하나면 된다
+    private static final Set<ConstraintCategory> FEEL = Set.of(ConstraintCategory.ATMOSPHERE, ConstraintCategory.MOBILITY,
+            ConstraintCategory.SCHEDULE, ConstraintCategory.ETC);
 
     /** 정적 메서드만 쓴다 */
     private ReadyCheck() {

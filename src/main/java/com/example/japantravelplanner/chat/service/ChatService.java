@@ -322,6 +322,7 @@ public class ChatService {
                 - 관심사: %s
                 - 이동수단: %s
                 - 숙소: %s (%s)
+                - 숙소 일정: %s
                 - 알레르기·제외 식품: %s
                 - 이동 제약: %s
                 - 비행기: %s
@@ -334,10 +335,20 @@ public class ChatService {
                 interests,
                 trip.getTransportMode(),
                 trip.getAccommodationName(), trip.getAccommodationAddress(),
+                describeStays(trip),
                 blankToNone(trip.getAllergies()),
                 blankToNone(trip.getMobilityConstraints()),
                 describeFlights(trip),
                 describeTaste(trip));
+    }
+
+    /** 숙소 여러 곳 (11-30): "호텔 난바(오사카) 12-07~12-10 → 히로시마역 호텔(히로시마) 12-10~12-12". 한 곳이면 "한 곳" */
+    static String describeStays(Trip trip) {
+        if (!trip.hasManyStays()) return "한 곳";
+        return String.join(" → ", trip.getStays().stream().map(st -> st.getName()
+                + (st.getCity() == null ? "" : "(" + st.getCity().label() + ")") + " "
+                + st.getCheckIn().getMonthValue() + "-" + st.getCheckIn().getDayOfMonth() + "~"
+                + st.getCheckOut().getMonthValue() + "-" + st.getCheckOut().getDayOfMonth()).toList());
     }
 
     /** 조건 화면에서 고른 취향 (11-29). 고른 것이 없으면 "고르지 않음" */

@@ -729,4 +729,16 @@ class ItineraryStopEditServiceTest {
         assertTimesFlow(day1);
         assertThat(saved.getDays().get(1).getStops()).extracting(ItineraryStop::getType).containsExactly(StopType.DINNER);
     }
+
+    @Test
+    void 빈_날에도_넣을_관광지_후보를_준다() throws Exception {
+        trip.setPlanMode(com.example.japantravelplanner.trip.entity.PlanMode.MANUAL);
+        ScheduledDay empty = day(1, List.of(), List.of(), List.of());
+        Itinerary blank = ItineraryMapper.toEntity(trip, 1, 9.0, List.of(empty), List.of(window("09:30", "22:00")),
+                Map.of(), Map.<Long, Attraction>of()::get, Map.<Long, Restaurant>of()::get);
+        setId(blank, 100L);
+        use(blank);
+
+        org.assertj.core.api.Assertions.assertThatCode(() -> service.addCandidates(USER_ID, TRIP_ID, 1, 0)).doesNotThrowAnyException();
+    }
 }

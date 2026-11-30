@@ -37,6 +37,9 @@ record PendingEdit(String kind, int version, Long stopId, Integer day, Integer p
     static final String UNDO = "UNDO";
     static final String BATCH = "BATCH";
     static final String APPLIED = "APPLIED";
+    /** 채팅에 붙인 구글 지도 링크 장소 넣기·바꾸기 (11-30). items[0] = 장소 (key: A:·R:·G:, stopType = 장소 종류) */
+    static final String ADD_LINK = "ADD_LINK";
+    static final String REPLACE_LINK = "REPLACE_LINK";
 
     /** 예전 모양 */
     PendingEdit(String kind, int version, Long stopId, Integer day, Integer position, List<Long> stopIds,

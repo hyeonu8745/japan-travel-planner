@@ -34,4 +34,10 @@ class ReadyCheckTest {
     void 일곱_번째_답이면_무엇을_들었든_준비() {
         assertThat(ReadyCheck.enough(7, List.of())).isTrue();
     }
+
+    @Test
+    void 분위기는_묻지_않으니_꼭_가고_싶은_곳을_들었어도_된다() {
+        assertThat(ReadyCheck.enough(4, List.of(c(ConstraintCategory.FOOD_PREFER, "스시"),
+                c(ConstraintCategory.SCHEDULE, "2일차 USJ")))).isTrue();
+    }
 }

@@ -152,9 +152,35 @@ public class ItineraryChatEditService {
         this.writeTransaction = new TransactionTemplate(transactionManager);
     }
 
+    // 채팅에 붙인 구글 지도 링크 (11-30). 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.place.PlaceLinkService placeLinkService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPlaceLinkService(com.example.japantravelplanner.place.PlaceLinkService placeLinkService) {
+        this.placeLinkService = placeLinkService;
+    }
+
+    /** 글에 http 주소가 있는지 (구글 지도인지는 확인할 때) */
+    private static final Pattern URL = Pattern.compile("https?://\\S+");
+    /** "3일차", "DAY 3", "셋째 날" 같은 날 (링크 장소를 넣을 날만 물었을 때) */
+    private static final Pattern DAY_ONLY = Pattern.compile("^\\s*(day\\s*)?([1-9])\\s*(일\\s*차|일째|번째\\s*날|날)?\\s*(에|에다|로|으로)?\\s*"
+            + "(넣어|추가해|해)?\\s*(줘|주세요|요)?[\\s.!~]*$", Pattern.CASE_INSENSITIVE);
+
     /** 일정이 있는 여행의 채팅 메시지 하나를 처리한다. 여행 확인·호출 제한은 ChatService가 먼저 했다 */
     public ChatReplyResponseDto handle(Long userId, Long tripId, String content) {
         Snapshot snapshot = readTransaction.execute(status -> snapshot(tripId));
+        // 구글 지도 링크 (11-30): 링크 장소를 확인해서 넣기·바꾸기 제안으로
+        if (placeLinkService != null && content != null && URL.matcher(content).find()) {
+            Outcome linked;
+            try {
+                linked = linkMessage(userId, tripId, snapshot, content);
+            } catch (BadRequestException | NotFoundException | ConflictException
+                     | com.example.japantravelplanner.global.exception.TooManyRequestsException e) {
+                linked = Outcome.reply(e.getMessage());
+            }
+            Outcome reply = linked;
+            return writeTransaction.execute(status -> save(tripId, content, reply));
+        }
         // 포스터는 채팅으로 만들지 않고 포스터 화면으로 안내한다 (AI 없이. 채팅으로 포스터 만들기는 아직 없다)
         if (snapshot.pending() == null && isPosterRequest(content)) {
             return writeTransaction.execute(status -> save(tripId, content, Outcome.reply(POSTER_GUIDE)));
@@ -164,6 +190,12 @@ public class ItineraryChatEditService {
             return writeTransaction.execute(status -> save(tripId, content, Outcome.reply(RAIN_GUIDE)));
         }
         EditCommand command = quickCommand(content, snapshot.pending());
+        // 링크 장소를 넣을 날만 물었을 때 "3일차"
+        if (command == null && snapshot.pending() != null && PendingEdit.ADD_LINK.equals(snapshot.pending().kind())
+                && snapshot.pending().day() == null && content != null) {
+            Matcher day = DAY_ONLY.matcher(content.strip());
+            if (day.matches()) command = new EditCommand("ADD", null, null, Integer.parseInt(day.group(2)), null, null, null, "");
+        }
         if (command == null) command = askAi(snapshot, content);
 
         Outcome outcome;
@@ -234,6 +266,15 @@ public class ItineraryChatEditService {
         Integer named = ("REPLACE".equals(intent) || "ADD".equals(intent) || "CHOOSE".equals(intent))
                 && samePlaceAsPending(snapshot, pending, command) ? optionNamed(pending, command.target()) : null;
         if (named != null) return choose(userId, tripId, snapshot, pending, named);
+        // 링크 장소를 넣을 날·자리를 들었으면 (11-30)
+        if (pending != null && PendingEdit.ADD_LINK.equals(pending.kind()) && ("ADD".equals(intent) || "CONFIRM".equals(intent)
+                || "MOVE".equals(intent)) && (command.day() != null || pending.day() != null)) {
+            if ("CONFIRM".equals(intent) && command.day() == null && pending.day() != null && pending.position() != null) {
+                return applyLink(userId, tripId, snapshot, pending);
+            }
+            return proposeLinkAdd(snapshot, pending.items().get(0), command.day() != null ? command.day() : pending.day(),
+                    command.afterRef(), command.slot());
+        }
         // 한 메시지에 여러 변경 (11-29): 하나씩 정해서 한 번에 확인받는다
         if (command.hasMore() && !List.of("CONFIRM", "CANCEL", "CHOOSE", "UNDO", "OTHER").contains(intent)) {
             return proposeBatch(userId, tripId, snapshot, command);
@@ -255,6 +296,11 @@ public class ItineraryChatEditService {
     private Outcome confirm(Long userId, Long tripId, Snapshot snapshot, PendingEdit pending) {
         if (pending == null) return Outcome.reply("지금 확인할 변경이 없어요. " + HELP);
         if (PendingEdit.BATCH.equals(pending.kind())) return applyBatch(userId, tripId, snapshot, pending);
+        if (PendingEdit.ADD_LINK.equals(pending.kind())) {
+            if (pending.day() == null) return Outcome.reply("몇 일차에 넣을지 알려주세요. (예: \"3일차\")", pending);
+            return applyLink(userId, tripId, snapshot, pending);
+        }
+        if (PendingEdit.REPLACE_LINK.equals(pending.kind())) return applyLink(userId, tripId, snapshot, pending);
         if (pending.needsChoice()) return Outcome.reply("번호로 골라 주세요.", pending);
         PendingEdit.Option only = pending.options() == null || pending.options().isEmpty() ? null : pending.options().get(0);
         return apply(userId, tripId, snapshot, pending, only);
@@ -501,6 +547,107 @@ public class ItineraryChatEditService {
         PendingEdit pending = new PendingEdit(PendingEdit.UNDO, snapshot.version(), null, null, null, null, List.of(),
                 null, null, null, restoreTo, null);
         return Outcome.reply(what + "을 되돌려 버전 " + restoreTo + " 일정으로 돌아갈까요? 지금 일정도 변경 이력에 남아요.", pending);
+    }
+
+    // ===================== 구글 지도 링크 (11-30) =====================
+
+    /**
+     * 링크가 든 메시지: 링크 장소를 확인(막힌 곳이면 이유)하고, 같은 말에 날·항목이 있으면 그 자리 제안, 없으면 몇 일차에 넣을지 묻는다.
+     * 말의 나머지는 AI 로 읽는다 (링크는 "[링크 장소: 이름]" 으로 바꿔서)
+     */
+    private Outcome linkMessage(Long userId, Long tripId, Snapshot snapshot, String content) {
+        Trip trip = readTransaction.execute(st -> tripRepository.findById(tripId)
+                .orElseThrow(() -> new NotFoundException("여행을 찾을 수 없습니다.")));
+        var link = placeLinkService.resolve(userId, trip, content);
+        var place = link.place();
+        String name = display(place.nameKo(), place.name());
+        if (!link.check().allowed()) {
+            return Outcome.reply("'" + name + "'은(는) 일정에 넣을 수 없어요: " + String.join(", ", link.check().blocks()));
+        }
+        String kind = link.check().kind() != null ? link.check().kind() : place.type();
+        String key = place.id() != null ? (PlaceItem_ATTRACTION.equals(kind) ? "A:" : "R:") + place.id() : "G:" + place.placeId();
+        String warn = link.check().warnings().isEmpty() ? "" : "\n참고: " + String.join(" ", link.check().warnings());
+        PendingEdit.Item item = new PendingEdit.Item("LINK", 0, key, null, null, place.id(), kind, name + warn);
+
+        // 링크 말고 남은 말 → 명령 (날·바꿀 항목)
+        String rest = URL.matcher(content).replaceAll(" ").strip();
+        EditCommand command = rest.length() < 2 ? null : askAi(snapshot, rest + " [링크 장소: " + name + "]");
+        if (command != null && "REPLACE".equals(command.intent())) {
+            StopRef stop = snapshot.refs().get(normalizeRef(command.stopRef()));
+            if (stop != null) {
+                PendingEdit pending = new PendingEdit(PendingEdit.REPLACE_LINK, snapshot.version(), stop.stopId(), stop.day(),
+                        null, null, List.of(), stop.name(), null, kind, null, List.of(item));
+                return Outcome.reply("DAY" + stop.day() + " " + stop.kindLabel() + ": " + stop.name() + " → " + name
+                        + warn + "\n이렇게 바꿀까요?", pending);
+            }
+        }
+        Integer day = command == null ? null : command.day();
+        if (day != null && snapshot.day(day) != null) {
+            return proposeLinkAdd(snapshot, item, day, command.afterRef(), command.slot());
+        }
+        PendingEdit pending = new PendingEdit(PendingEdit.ADD_LINK, snapshot.version(), null, null, null, null, List.of(),
+                null, null, kind, null, List.of(item));
+        return Outcome.reply("링크 장소: " + name + warn + "\n몇 일차에 넣을까요? (예: \"3일차\", \"2일차 점심으로\")", pending);
+    }
+
+    private static final String PlaceItem_ATTRACTION = com.example.japantravelplanner.place.PlaceItem.ATTRACTION;
+
+    /** 링크 장소를 그날 어디에 넣을지 정해서 묻는다 (관광지 = 저녁 앞, 식당 = 비어 있는 끼니 자리, 카페 = 저녁 앞) */
+    private Outcome proposeLinkAdd(Snapshot snapshot, PendingEdit.Item item, int day, String afterRef, String slot) {
+        DayView view = snapshot.day(day);
+        if (view == null) return Outcome.reply("DAY" + day + "는 일정에 없어요. 몇 일차에 넣을지 다시 알려주세요.");
+        StopType type = typeForLink(item.stopType(), slot, view);
+        StopRef after = "START".equalsIgnoreCase(String.valueOf(afterRef)) ? null : snapshot.refs().get(normalizeRef(afterRef));
+        int position = "START".equalsIgnoreCase(String.valueOf(afterRef)) ? 0
+                : after != null && after.day() == day ? after.index() + 1
+                : type == StopType.ATTRACTION ? view.defaultAddPosition() : view.defaultPosition(type);
+        PendingEdit pending = new PendingEdit(PendingEdit.ADD_LINK, snapshot.version(), null, day, position, null, List.of(),
+                null, null, type.name(), null, List.of(item));
+        String place = position == 0 ? "맨 앞" : position >= view.stops().size() ? "맨 뒤"
+                : "'" + view.stops().get(position - 1).name() + "' 다음";
+        return Outcome.reply("DAY" + day + " " + place + "에 " + kindLabel(type) + "(으)로 넣을까요?\n" + item.label(), pending);
+    }
+
+    /** 링크 장소의 역할: 관광지·카페는 그대로, 식당은 말한 끼니 → 그날 비어 있는 끼니(점심 먼저) → 저녁 */
+    static StopType typeForLink(String kind, String slot, DayView view) {
+        if (com.example.japantravelplanner.place.PlaceItem.CAFE.equals(kind)) return StopType.CAFE;
+        if (!com.example.japantravelplanner.place.PlaceItem.RESTAURANT.equals(kind)) return StopType.ATTRACTION;
+        StopType said = slotOf(slot);
+        if (said == StopType.LUNCH || said == StopType.DINNER) return said;
+        boolean lunch = view.stops().stream().anyMatch(s -> s.type() == StopType.LUNCH);
+        return lunch ? StopType.DINNER : StopType.LUNCH;
+    }
+
+    /** 링크 장소 넣기·바꾸기 적용 (공통 넣기·바꾸기 서비스, 구글 장소는 링크 확인 결과에 있는 것만 받는다) */
+    private Outcome applyLink(Long userId, Long tripId, Snapshot snapshot, PendingEdit pending) {
+        if (pending.version() != snapshot.version()) {
+            return Outcome.reply("그 사이에 일정이 바뀌어서 이 변경은 적용하지 않았어요. 다시 말씀해 주세요.");
+        }
+        PendingEdit.Item item = pending.items().get(0);
+        boolean google = item.key().startsWith("G:");
+        String kind = item.stopType();   // ATTRACTION · RESTAURANT · CAFE (넣을 때는 역할 이름이 들어 있다)
+        StopType type = slotOf(pending.stopType());
+        String placeKind = type == StopType.CAFE ? "CAFE" : type == StopType.ATTRACTION ? "ATTRACTION" : "RESTAURANT";
+        if (PendingEdit.REPLACE_LINK.equals(pending.kind())) {
+            placeKind = kind;
+        }
+        var request = new com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto(google ? "GOOGLE" : "OUR_DATA",
+                placeKind, google ? null : item.optionId(), google ? item.key().substring(2) : null,
+                "RESTAURANT".equals(placeKind) && type != StopType.ATTRACTION ? type.name() : "CAFE".equals(placeKind) ? "CAFE" : null,
+                pending.position(), null, pending.version());
+        try {
+            ItineraryResponseDto result = PendingEdit.REPLACE_LINK.equals(pending.kind())
+                    ? stopEditService.replacePlace(userId, tripId, pending.stopId(), request)
+                    : stopEditService.addPlace(userId, tripId, pending.day(), request);
+            ItineraryResponseDto named = koreanNames.fill(result);
+            String name = nameOnly(item.label().split("\n")[0]);
+            String done = PendingEdit.REPLACE_LINK.equals(pending.kind())
+                    ? "DAY" + pending.day() + " 항목을 바꿨어요: " + pending.before() + " → " + name + ". 시간도 다시 계산했어요."
+                    : "DAY" + pending.day() + "에 " + name + " 항목을 넣었어요. 시간도 다시 계산했어요.";
+            return Outcome.applied(done, named, snapshot.version());
+        } catch (IllegalArgumentException | ConflictException | NotFoundException e) {
+            return Outcome.reply("넣지 못했어요. " + e.getMessage());
+        }
     }
 
     // ===================== 여러 변경 한 번에 (11-29) =====================

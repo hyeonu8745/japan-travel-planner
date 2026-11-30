@@ -105,7 +105,8 @@ public class Trip {
      * 숙소 여러 곳 (11-29, V13). 2~3곳일 때만 채운다. 첫 숙소는 accommodationName·Address·Location 과 같다 (예전 코드 호환).
      * 비어 있으면 숙소 하나 여행
      */
-    @ElementCollection
+    // 숙소는 많아야 3곳이고 일정 계산·장소 검사 곳곳에서 읽어서 같이 읽는다 (11-30: 트랜잭션 밖 링크 확인에서 LazyInitializationException)
+    @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "trip_stays", joinColumns = @JoinColumn(name = "trip_id"))
     @OrderColumn(name = "stay_order")
     @Builder.Default

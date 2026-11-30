@@ -675,4 +675,85 @@ class ItineraryChatEditServiceTest {
         PendingEdit marker = jsonMapper.readValue(lastAssistant().getPendingEdit(), PendingEdit.class);
         assertThat(marker.restoreTo()).isEqualTo(3);   // 되돌리면 여러 변경 전으로
     }
+
+    // ── 11-30 채팅에 붙인 구글 지도 링크 ──
+
+    private com.example.japantravelplanner.place.PlaceLinkService linkReturns(String kind, Long ourId, String placeId,
+                                                                            String name, boolean allowed) {
+        var links = mock(com.example.japantravelplanner.place.PlaceLinkService.class);
+        var place = new com.example.japantravelplanner.place.PlaceItem(kind, ourId == null ? "GOOGLE" : "OUR_DATA", ourId,
+                placeId, name, null, null, null, null, null, null, null, null, null, null, false, null, null, 35.1, 137.1);
+        var check = new com.example.japantravelplanner.place.PlaceCheck(allowed, allowed ? List.of() : List.of("여행 권역 밖이에요."),
+                List.of(), kind);
+        when(links.resolve(eq(USER_ID), any(), anyString()))
+                .thenReturn(new com.example.japantravelplanner.place.PlaceLinkService.LinkPlace(place, check));
+        service.setPlaceLinkService(links);
+        return links;
+    }
+
+    @Test
+    void 링크만_보내면_장소를_확인하고_몇_일차에_넣을지_묻고_날을_말하면_자리를_정해_넣는다() {
+        linkReturns("ATTRACTION", null, "ChIJghibli", "ジブリパーク", true);
+        when(stopEditService.addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), any())).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "https://maps.app.goo.gl/abc");
+        assertThat(ask.assistantMessage().content()).startsWith("링크 장소: ジブリパーク").contains("몇 일차에 넣을까요?");
+        assertThat(ask.awaitingConfirmation()).isTrue();
+        remember(lastAssistant());
+
+        ChatReplyResponseDto where = service.handle(USER_ID, TRIP_ID, "1일차");
+        assertThat(where.assistantMessage().content()).startsWith("DAY1 '上野恩賜公園' 다음에 관광지(으)로 넣을까요?");
+        remember(lastAssistant());
+
+        ChatReplyResponseDto done = service.handle(USER_ID, TRIP_ID, "네");
+        assertThat(done.assistantMessage().content()).startsWith("DAY1에 ジブリパーク 항목을 넣었어요.");
+        ArgumentCaptor<com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto> req =
+                ArgumentCaptor.forClass(com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto.class);
+        verify(stopEditService).addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), req.capture());
+        assertThat(req.getValue().source()).isEqualTo("GOOGLE");
+        assertThat(req.getValue().placeId()).isEqualTo("ChIJghibli");
+        assertThat(req.getValue().kind()).isEqualTo("ATTRACTION");
+        assertThat(req.getValue().position()).isEqualTo(3);   // 저녁 앞
+        verifyNoInteractions(openAiClient);   // 링크만·"1일차"·"네"는 AI 없이
+    }
+
+    @Test
+    void 링크와_바꿀_항목을_같이_말하면_그_항목을_링크_장소로_바꾼다() {
+        linkReturns("RESTAURANT", 77L, null, "一蘭", true);
+        aiSays(command("REPLACE", "D1-4", null, null, "[링크 장소: 一蘭]"));
+        when(stopEditService.replacePlace(eq(USER_ID), eq(TRIP_ID), eq(104L), any())).thenReturn(edited);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차 저녁 이걸로 바꿔줘 https://maps.app.goo.gl/x");
+        assertThat(ask.assistantMessage().content()).isEqualTo("DAY1 저녁: 麺屋 → 一蘭\n이렇게 바꿀까요?");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "네");
+
+        ArgumentCaptor<com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto> req =
+                ArgumentCaptor.forClass(com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto.class);
+        verify(stopEditService).replacePlace(eq(USER_ID), eq(TRIP_ID), eq(104L), req.capture());
+        assertThat(req.getValue().source()).isEqualTo("OUR_DATA");
+        assertThat(req.getValue().id()).isEqualTo(77L);
+        assertThat(req.getValue().kind()).isEqualTo("RESTAURANT");
+    }
+
+    @Test
+    void 막힌_장소_링크나_링크_오류는_이유를_채팅_답으로() {
+        var links = linkReturns("ATTRACTION", null, "ChIJx", "どこか", false);
+        assertThat(service.handle(USER_ID, TRIP_ID, "https://maps.app.goo.gl/no").assistantMessage().content())
+                .isEqualTo("'どこか'은(는) 일정에 넣을 수 없어요: 여행 권역 밖이에요.");
+        when(links.resolve(eq(USER_ID), any(), anyString()))
+                .thenThrow(new com.example.japantravelplanner.global.exception.BadRequestException("구글 지도 링크만 넣을 수 있어요."));
+        assertThat(service.handle(USER_ID, TRIP_ID, "https://example.com").assistantMessage().content())
+                .isEqualTo("구글 지도 링크만 넣을 수 있어요.");
+    }
+
+    @Test
+    void 링크_식당은_그날_비어_있는_끼니로() {
+        var view = new ItineraryChatEditService.DayView(1, List.of(
+                new ItineraryChatEditService.StopRef("D1-1", 1L, 1, 0, StopType.LUNCH, "a", "", "R:1")));
+        assertThat(ItineraryChatEditService.typeForLink("RESTAURANT", null, view)).isEqualTo(StopType.DINNER);
+        assertThat(ItineraryChatEditService.typeForLink("RESTAURANT", "LUNCH", view)).isEqualTo(StopType.LUNCH);
+        assertThat(ItineraryChatEditService.typeForLink("CAFE", null, view)).isEqualTo(StopType.CAFE);
+        assertThat(ItineraryChatEditService.typeForLink("ATTRACTION", "DINNER", view)).isEqualTo(StopType.ATTRACTION);
+    }
 }
