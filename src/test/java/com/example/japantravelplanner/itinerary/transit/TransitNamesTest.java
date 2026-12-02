@@ -193,6 +193,59 @@ class TransitNamesTest {
     }
 
     @Test
+    void 급행_버스_구간의_지도_선은_같은_길_보통_버스_정류장으로_긋고_철도는_빌리지_않는다() {
+        List<TransitGraph.StopRow> stops = List.of(st("A", 35.000, 135.000), st("B", 35.004, 135.010), st("C", 35.010, 135.020));
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("ex", "bus", "EX100", "EX100", "市バス", null, List.of("A", "C")),
+                new TransitGraph.RouteRow("206", "bus", "206", "206", "市バス", null, List.of("A", "B", "C")),
+                new TransitGraph.RouteRow("rail", "train", null, "線", "JR", null, List.of("A", "B", "C")));
+        TransitGraph g = new TransitGraph(stops, routes);
+        TransitGuide guide = new TransitGuide(g);
+
+        // EX100 만 쓰게 철도 노선은 빼고 시험: 버스 선은 206번 정류장 순서
+        TransitGuide busOnly = new TransitGuide(new TransitGraph(stops, routes.subList(0, 2)));
+        var seg = busOnly.plan(35.000, 135.000, 35.010, 135.020, com.example.japantravelplanner.trip.entity.TransitPreference.ANY)
+                .orElseThrow().segments().get(0);
+        assertThat(seg.path()).extracting(TransitPlan.Point::name).containsExactly("A", "B", "C");
+        assertThat(guide.graph()).isSameAs(g);
+    }
+
+    @Test
+    void 노선_모양이_있으면_두_역_사이를_잘라_실제_길을_따라_긋는다() {
+        // 역 A(35.000,135.000) → B(35.000,135.020). 도로는 북쪽으로 꺾어 돈다 (모양 꼭짓점 4개)
+        String shape = "35.00000,135.00000;35.00500,135.00500;35.00500,135.01500;35.00000,135.02000;35.00000,135.03000";
+        List<TransitGraph.StopRow> stops = List.of(st("A", 35.000, 135.000), st("B", 35.000, 135.020));
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("bus1", "bus", "5", "5", "市バス", null, List.of("A", "B"), shape));
+        TransitGuide guide = new TransitGuide(new TransitGraph(stops, routes));
+
+        var seg = guide.plan(35.000, 135.000, 35.000, 135.020).orElseThrow().segments().get(0);
+
+        assertThat(seg.path()).hasSize(4);
+        assertThat(seg.path().get(0).name()).isEqualTo("A");
+        assertThat(seg.path().get(1).lat()).isEqualTo(35.005);   // 꺾인 도로
+        assertThat(seg.path().get(1).name()).isNull();
+        assertThat(seg.path().get(3).name()).isEqualTo("B");
+        assertThat(seg.stops()).isEqualTo(1);
+    }
+
+    @Test
+    void 노선_모양이_역에서_멀거나_길이가_안_맞으면_역을_잇는_선() {
+        TransitGraph.Station a = new TransitGraph.Station(0, "A", null, null, 35.000, 135.000);
+        TransitGraph.Station b = new TransitGraph.Station(1, "B", null, null, 35.000, 135.020);
+        double straight = 1822;   // 두 역 사이 약 1.8km
+        // 모양이 500m 떨어진 다른 길
+        double[][] far = {{35.005, 135.0}, {35.005, 135.02}};
+        assertThat(TransitGuide.Candidate.shapePath(far, a, b, straight)).isNull();
+        // 같은 곳을 크게 돌아 4배 길이
+        double[][] detour = {{35.0, 135.0}, {35.03, 135.0}, {35.03, 135.02}, {35.0, 135.02}};
+        assertThat(TransitGuide.Candidate.shapePath(detour, a, b, straight)).isNull();
+        assertThat(TransitGraph.parseShape("35.1,135.2;x,y;35.3,135.4")).hasDimensions(2, 2);
+        assertThat(TransitGraph.parseShape("35.1,135.2")).isNull();
+        assertThat(TransitGraph.parseShape(null)).isNull();
+    }
+
+    @Test
     void 기요미즈데라는_정문_쪽으로_길을_찾는다() {
         // 본당 좌표로 찾으면 남쪽 뒷길 정류장(池田町)이 나왔다 → 니오몬, 五条坂·清水道 쪽
         double[] gate = Entrances.of("清水寺").orElseThrow();

@@ -44,9 +44,13 @@ public class TransitImporter {
     record StopRow(String name, String nameEn, String nameKo, double lat, double lng) {
     }
 
-    /** 파일의 한 노선 (stops: 정차 순서) */
+    /** 파일의 한 노선 (stops: 정차 순서, shape: 노선 모양 [[위도, 경도], …] — 없을 수 있음, 12-02) */
     record RouteRow(String id, String mode, String ref, String line, String name, String nameEn, String operator,
-                    String colour, List<String> stops) {
+                    String colour, List<String> stops, List<List<Double>> shape) {
+        RouteRow(String id, String mode, String ref, String line, String name, String nameEn, String operator,
+                 String colour, List<String> stops) {
+            this(id, mode, ref, line, name, nameEn, operator, colour, stops, null);
+        }
     }
 
     record TransitFile(Map<String, StopRow> stops, List<RouteRow> routes) {
@@ -66,8 +70,8 @@ public class TransitImporter {
             file.stops().forEach((id, s) -> stops.add(stopArgs(id, s)));
             batch("INSERT INTO public.transit_stops (id, name, name_en, name_ko, lat, lng) VALUES (?, ?, ?, ?, ?, ?)", stops);
             List<Object[]> routes = file.routes().stream().map(TransitImporter::routeArgs).toList();
-            batch("INSERT INTO public.transit_routes (id, mode, ref, line, name, name_en, operator, colour, stop_ids) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", routes);
+            batch("INSERT INTO public.transit_routes (id, mode, ref, line, name, name_en, operator, colour, stop_ids, shape) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", routes);
             return new Result(stops.size(), routes.size());
         });
     }
@@ -78,7 +82,20 @@ public class TransitImporter {
 
     static Object[] routeArgs(RouteRow r) {
         return new Object[]{cut(r.id(), 120), r.mode(), cut(r.ref(), 40), cut(r.line(), 200), cut(r.name(), 200),
-                cut(r.nameEn(), 200), cut(r.operator(), 120), cut(r.colour(), 20), String.join(",", r.stops())};
+                cut(r.nameEn(), 200), cut(r.operator(), 120), cut(r.colour(), 20), String.join(",", r.stops()),
+                shapeText(r.shape())};
+    }
+
+    /** [[34.98581, 135.75882], …] → "34.98581,135.75882;…" (2점 미만이면 null) */
+    static String shapeText(List<List<Double>> shape) {
+        if (shape == null || shape.size() < 2) return null;
+        StringBuilder sb = new StringBuilder(shape.size() * 18);
+        for (List<Double> p : shape) {
+            if (p == null || p.size() < 2 || p.get(0) == null || p.get(1) == null) continue;
+            if (!sb.isEmpty()) sb.append(';');
+            sb.append(String.format(java.util.Locale.ROOT, "%.5f,%.5f", p.get(0), p.get(1)));
+        }
+        return sb.isEmpty() ? null : sb.toString();
     }
 
     private void batch(String sql, List<Object[]> rows) {

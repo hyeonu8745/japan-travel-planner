@@ -407,15 +407,20 @@ public class TransitGuide {
             // 돌아가는 길(순환선 반대쪽 등)은 안 쓰게 탄 노선 길이의 1.25배까지만
             int[] seq = line.stations();
             int pFrom = fromPos, pTo = toPos;
-            if (!"bus".equals(line.mode())) {
+            TransitGraph.Line shapeOwner = line;
+            // 버스도 같은 방식 (12-02: 급행 EX100번이 교토역 앞 → 기요미즈미치 2정거장이라 직선 하나로 그었다 → 206·86번 정류장 순서로).
+            // 버스는 버스 노선끼리, 철도는 철도끼리만 빌린다
+            boolean isBus = "bus".equals(line.mode());
+            {
                 double limit = length(g, seq, fromPos, toPos) * 1.25 + 200;
                 for (TransitGraph.Stop st : g.stopsAt(seq[fromPos])) {
                     TransitGraph.Line other = g.line(st.line());
-                    if ("bus".equals(other.mode())) continue;
+                    if ("bus".equals(other.mode()) != isBus) continue;
                     int[] os = other.stations();
                     for (int i = 0; i < os.length; i++) {
                         if (os[i] == line.stations()[toPos] && Math.abs(i - st.position()) > Math.abs(pTo - pFrom)
                                 && length(g, os, st.position(), i) <= limit) {
+                            if (line.shape() == null && other.shape() != null) shapeOwner = other;
                             seq = os;
                             pFrom = st.position();
                             pTo = i;
@@ -429,8 +434,74 @@ public class TransitGuide {
                 path.add(new TransitPlan.Point(st.name(), st.nameKo(), round(st.lat()), round(st.lng())));
                 if (pos == pTo) break;
             }
+            // 노선 모양이 있으면 실제 선로·도로를 따라 (12-02 사용자: 정류장끼리 직선이 건물·강 위를 가로질렀다)
+            List<TransitPlan.Point> shaped = shapePath(shapeOwner.shape() != null ? shapeOwner.shape() : line.shape(), a, b,
+                    length(g, seq, pFrom, pTo));
+            if (shaped != null) path = shaped;
             return new TransitPlan.Segment(line.name(), line.mode(), line.ref(), line.colour(), line.operator(),
                     a.name(), a.nameKo(), b.name(), b.nameKo(), Math.abs(toPos - fromPos), List.copyOf(path));
+        }
+
+        /** 역이 노선 모양에서 이만큼 안에 있어야 그 모양을 쓴다 */
+        static final double SHAPE_SNAP_METERS = 250;
+
+        /**
+         * 노선 모양에서 두 역 사이를 잘라 지도 선으로 (12-02). 양 끝은 역 좌표, 가운데는 모양의 꼭짓점(이름 없음).
+         * 역이 모양에서 250m 넘게 떨어졌거나, 자른 길이가 역을 이은 길이의 0.7~1.6배 밖이면(모양이 같은 곳을 두 번 지나
+         * 엉뚱한 쪽을 잘랐을 때) null → 역을 이은 선. 순환선 모양은 반대쪽(이음매를 넘는 쪽)도 본다
+         */
+        static List<TransitPlan.Point> shapePath(double[][] shape, TransitGraph.Station a, TransitGraph.Station b,
+                                                 double stationMeters) {
+            if (shape == null || shape.length < 2) return null;
+            int ia = nearestVertex(shape, a.lat(), a.lng()), ib = nearestVertex(shape, b.lat(), b.lng());
+            if (ia == ib) return null;
+            if (GeoUtils.distanceMeters(a.lat(), a.lng(), shape[ia][0], shape[ia][1]) > SHAPE_SNAP_METERS
+                    || GeoUtils.distanceMeters(b.lat(), b.lng(), shape[ib][0], shape[ib][1]) > SHAPE_SNAP_METERS) {
+                return null;
+            }
+            List<double[]> cut = new ArrayList<>();
+            int step = ib > ia ? 1 : -1;
+            for (int i = ia; ; i += step) {
+                cut.add(shape[i]);
+                if (i == ib) break;
+            }
+            boolean closed = GeoUtils.distanceMeters(shape[0][0], shape[0][1], shape[shape.length - 1][0], shape[shape.length - 1][1]) < 300;
+            if (closed && !fits(cut, stationMeters)) {
+                // 이음매를 넘어 반대쪽으로
+                List<double[]> wrap = new ArrayList<>();
+                int n = shape.length - 1;   // 끝 점 = 첫 점
+                for (int k = 0, i = ia; k <= n; k++, i = Math.floorMod(i - step, n)) {
+                    wrap.add(shape[i]);
+                    if (i == ib) break;
+                }
+                cut = wrap;
+            }
+            if (!fits(cut, stationMeters)) return null;
+            List<TransitPlan.Point> out = new ArrayList<>(cut.size() + 2);
+            out.add(new TransitPlan.Point(a.name(), a.nameKo(), round(a.lat()), round(a.lng())));
+            for (int i = 1; i < cut.size() - 1; i++) out.add(new TransitPlan.Point(null, null, round(cut.get(i)[0]), round(cut.get(i)[1])));
+            out.add(new TransitPlan.Point(b.name(), b.nameKo(), round(b.lat()), round(b.lng())));
+            return out;
+        }
+
+        private static boolean fits(List<double[]> cut, double stationMeters) {
+            double len = 0;
+            for (int i = 1; i < cut.size(); i++) len += GeoUtils.distanceMeters(cut.get(i - 1)[0], cut.get(i - 1)[1], cut.get(i)[0], cut.get(i)[1]);
+            return len >= stationMeters * 0.7 && len <= stationMeters * 1.6 + 300;
+        }
+
+        private static int nearestVertex(double[][] shape, double lat, double lng) {
+            int best = 0;
+            double bestD = Double.MAX_VALUE;
+            for (int i = 0; i < shape.length; i++) {
+                double dy = shape[i][0] - lat, dx = (shape[i][1] - lng) * Math.cos(Math.toRadians(lat));
+                double d = dy * dy + dx * dx;
+                if (d < bestD) {
+                    bestD = d;
+                    best = i;
+                }
+            }
+            return best;
         }
 
         /** 노선의 두 위치 사이 역을 이은 길이 (m) */
@@ -540,9 +611,10 @@ public class TransitGuide {
                     (rs, n) -> new TransitGraph.StopRow(rs.getString(1), rs.getString(2), rs.getString(3),
                             rs.getString(4), rs.getDouble(5), rs.getDouble(6)));
             List<TransitGraph.RouteRow> routes = jdbc.query(
-                    "SELECT id, mode, ref, line, operator, colour, stop_ids FROM public.transit_routes ORDER BY id",
+                    "SELECT id, mode, ref, line, operator, colour, stop_ids, shape FROM public.transit_routes ORDER BY id",
                     (rs, n) -> new TransitGraph.RouteRow(rs.getString(1), rs.getString(2), rs.getString(3),
-                            rs.getString(4), rs.getString(5), rs.getString(6), Arrays.asList(rs.getString(7).split(","))));
+                            rs.getString(4), rs.getString(5), rs.getString(6), Arrays.asList(rs.getString(7).split(",")),
+                            rs.getString(8)));
             TransitGraph g = new TransitGraph(stops, routes);
             log.info("[Transit] 노선 {} · 역 {} 읽음", g.lineCount(), g.stationCount());
             return g;

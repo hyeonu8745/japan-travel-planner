@@ -44,4 +44,20 @@ class TransitImporterTest {
         assertThat((String) stop[1]).hasSize(100);
         assertThat(stop).endsWith(35.0, 139.0);
     }
+
+    @Test
+    void 노선_모양을_읽어_위도_경도_글자로_넣는다(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("clean_transit.json");
+        Files.writeString(file, """
+                {"stops": {}, "routes": [{"id": "r1", "mode": "bus", "ref": "5", "line": "5", "name": "5", "nameEn": null,
+                  "operator": null, "colour": null, "stops": ["a", "b"], "shape": [[34.98581, 135.75882], [34.99, 135.76]]}]}
+                """, StandardCharsets.UTF_8);
+
+        TransitImporter.RouteRow r = TransitImporter.read(file).routes().get(0);
+
+        assertThat(TransitImporter.routeArgs(r)[9]).isEqualTo("34.98581,135.75882;34.99000,135.76000");
+        assertThat(TransitImporter.shapeText(List.of(List.of(35.0, 135.0)))).isNull();   // 한 점은 선이 아니다
+        assertThat(TransitImporter.routeArgs(new TransitImporter.RouteRow("r2", "bus", null, "線", "n", null, null, null,
+                List.of("a", "b")))[9]).isNull();
+    }
 }

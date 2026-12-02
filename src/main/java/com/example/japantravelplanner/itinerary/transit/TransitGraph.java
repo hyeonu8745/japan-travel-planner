@@ -30,7 +30,11 @@ public final class TransitGraph {
      * 노선 하나 (한 방향)
      * @param stations 정차 순서 (Station 번호, 같은 역이 연달아 나오면 한 번)
      */
-    public record Line(String id, String mode, String ref, String name, String operator, String colour, int[] stations) {
+    public record Line(String id, String mode, String ref, String name, String operator, String colour, int[] stations,
+                       double[][] shape) {
+        public Line(String id, String mode, String ref, String name, String operator, String colour, int[] stations) {
+            this(id, mode, ref, name, operator, colour, stations, null);
+        }
     }
 
     /** 이 역에 서는 노선과 그 노선에서의 순서 */
@@ -41,9 +45,30 @@ public final class TransitGraph {
     public record StopRow(String id, String name, String nameEn, String nameKo, double lat, double lng) {
     }
 
-    /** DB·파일의 노선 한 줄 (stopIds: 정차 순서) */
+    /** DB·파일의 노선 한 줄 (stopIds: 정차 순서, shape: 노선 모양 "위도,경도;…" — 없으면 null, 12-02) */
     public record RouteRow(String id, String mode, String ref, String line, String operator, String colour,
-                           List<String> stopIds) {
+                           List<String> stopIds, String shape) {
+        public RouteRow(String id, String mode, String ref, String line, String operator, String colour,
+                        List<String> stopIds) {
+            this(id, mode, ref, line, operator, colour, stopIds, null);
+        }
+    }
+
+    /** "34.98581,135.75882;…" → [[위도, 경도], …]. 2점 미만이거나 읽을 수 없으면 null */
+    static double[][] parseShape(String text) {
+        if (text == null || text.isBlank()) return null;
+        String[] parts = text.split(";");
+        List<double[]> pts = new ArrayList<>(parts.length);
+        for (String part : parts) {
+            int comma = part.indexOf(',');
+            if (comma < 0) continue;
+            try {
+                pts.add(new double[]{Double.parseDouble(part.substring(0, comma)), Double.parseDouble(part.substring(comma + 1))});
+            } catch (NumberFormatException e) {
+                // 한 점이 깨져도 나머지는 쓴다
+            }
+        }
+        return pts.size() < 2 ? null : pts.toArray(new double[0][]);
     }
 
     public static final TransitGraph EMPTY = new TransitGraph(List.of(), List.of());
@@ -99,7 +124,8 @@ public final class TransitGraph {
             }
             String name = cleanLineName(lineName(mlitLineName(r.id(), r.line(), r.operator()), r.operator()));
             if ("bus".equals(r.mode())) name = busLineName(name, r.ref());
-            lines.add(new Line(r.id(), r.mode(), joined(r.ref()), name, joined(r.operator()), colour(r.colour()), arr));
+            lines.add(new Line(r.id(), r.mode(), joined(r.ref()), name, joined(r.operator()), colour(r.colour()), arr,
+                    parseShape(r.shape())));
             for (int pos = 0; pos < arr.length; pos++) stopsAt.get(arr[pos]).add(new Stop(lineIndex, pos));
         }
         fillKoreanNames(byName);

@@ -7,6 +7,8 @@
 - 같은 노선이 여러 지역 파일에 있으면 한 번만 (OSM 아이디 기준). 배(ferry)는 뺀다
 - 버스는 stops 가 비어 있으면 platforms 를 쓰고, backwardStops 가 있으면 반대 방향 노선을 하나 더 만든다
 - 역 이름 "佐保小学校 (Saho Elementary School)" 은 일본어 이름과 영어 이름으로 나눈다
+- 노선 모양(12-02): data/osm_rail/shapes.json(transit_shapes_collect.py)이 있으면 노선마다 shape([[위도, 경도], …])를 붙인다.
+  반대 방향 노선(:back)도 같은 모양 (서버가 두 역 사이를 잘라 쓴다)
 
 실행: python data/scripts/transit_build.py
 """
@@ -18,6 +20,7 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "data")
 OUT = os.path.join(DATA, "processed", "clean_transit.json")
+SHAPES = os.path.join(DATA, "osm_rail", "shapes.json")
 
 MODES = {"train", "subway", "light_rail", "monorail", "tram", "funicular", "bus", "trolleybus"}
 DIRECTION = re.compile(r"\s*[(（][^()（）]*(→|=>|->|⇒|~|～|方面|行)[^()（）]*[)）]\s*$")
@@ -83,6 +86,14 @@ def main():
             if len(backward) >= 2:
                 routes.append({"id": str(r["id"]) + ":back", **base, "stops": backward})
 
+    shapes = load(SHAPES) if os.path.exists(SHAPES) else {}
+    shaped = 0
+    for r in routes:
+        shape = shapes.get(r["id"].split(":")[0])
+        if shape:
+            r["shape"] = shape
+            shaped += 1
+
     used = {s for r in routes for s in r["stops"]}
     stops = {k: v for k, v in stops.items() if k in used}
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
@@ -90,7 +101,7 @@ def main():
     by_mode = {}
     for r in routes:
         by_mode[r["mode"]] = by_mode.get(r["mode"], 0) + 1
-    print(f"stops={len(stops)} routes={len(routes)} {by_mode} -> {OUT}")
+    print(f"stops={len(stops)} routes={len(routes)} (모양 {shaped}) {by_mode} -> {OUT}")
 
 
 if __name__ == "__main__":
