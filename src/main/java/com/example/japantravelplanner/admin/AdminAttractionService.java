@@ -20,6 +20,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AdminAttractionService {
 
+    /** 한 번에 받는 최대 개수: 꼭 가는 곳(약 212곳)을 한 화면에 다 보이게 (12-02, 예전 200) */
+    static final int MAX_LIMIT = 500;
+
     private final JdbcTemplate jdbc;
     private final AuditLog audit;
 
@@ -30,7 +33,7 @@ public class AdminAttractionService {
 
     @Transactional(readOnly = true)
     public List<AttractionRow> search(String city, String q, Boolean mustSee, int limit) {
-        if (limit < 1 || limit > 200) throw new BadRequestException("개수는 1에서 200 사이로 정해 주세요.");
+        if (limit < 1 || limit > MAX_LIMIT) throw new BadRequestException("개수는 1에서 " + MAX_LIMIT + " 사이로 정해 주세요.");
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
         if (city != null && !city.isBlank()) {

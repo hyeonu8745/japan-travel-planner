@@ -365,9 +365,9 @@ app:
     google-photo-daily-limit: 200    # 사진 하루 상한 (사용자마다, 0 이면 끔)
     ai-prices:                   # 달러 / 100만 토큰 — 예상 비용 계산용. 실제 단가는 OpenAI 요금표로 확인해서 고칠 것
       "[gpt-4o-mini]": { input: 0.15, output: 0.60 }
-      "[gpt-5.6-terra]": { input: 1.25, output: 10.0 }   # 확인 필요
+      "[gpt-5.6-terra]": { input: 2.00, output: 12.0 }   # OpenAI 모델 문서 12-02 확인 (캐시 입력 0.20 은 계산에 안 씀)
     prices:                      # 달러 / 1건 — Google 정가(무료 한도 빼기 전), 확인해서 고칠 것
-      AI_IMAGE: 0.06             # gpt-image medium 한 장 (확인 필요)
+      AI_IMAGE: 0.06             # gpt-image-2 medium 1088x1536 한 장: 출력 약 0.04~0.05 + 입력 글자 → 넉넉히 0.06 (12-02, 공식 표 없음)
       GOOGLE_DETAILS: 0.025      # Place Details Enterprise + Atmosphere (리뷰)
       GOOGLE_PHOTO: 0.007        # Place Photos
       GOOGLE_TEXT_SEARCH: 0.032  # Text Search Pro
