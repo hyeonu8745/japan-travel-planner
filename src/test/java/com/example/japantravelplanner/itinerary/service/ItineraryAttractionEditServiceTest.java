@@ -173,13 +173,15 @@ class ItineraryAttractionEditServiceTest {
     // ── 후보 조회 ──
 
     @Test
-    void 후보는_같은_지역의_안_쓴_관광지만_점수_높은_순이다() {
+    void 후보는_같은_지역의_안_쓴_관광지가_점수_순으로_먼저_오고_다른_지역이_뒤에_온다() {
         AttractionCandidatesResponseDto response = service.candidates(USER_ID, TRIP_ID, 1L);
 
         // 점수순: 가까운 공원 4.6, 먼 박물관 4.5, 다른 전망대 4.4, 먼 전망대 4.3, 점수 낮은 곳 4.2
-        assertThat(ids(response)).containsExactly(31L, 32L, 34L, 35L, 36L);
-        assertThat(ids(response)).doesNotContain(33L)               // 다른 지역
-                .doesNotContain(11L, 12L, 13L, 14L);                // 이미 일정에 있는 곳(다른 날 포함)
+        // 그 뒤에 같은 도시의 다른 지역(33) — 직접 짤 때 먼 곳도 고를 수 있게 (12-02)
+        assertThat(ids(response)).containsExactly(31L, 32L, 34L, 35L, 36L, 33L);
+        assertThat(response.candidates().get(5).sameZone()).isFalse();
+        assertThat(response.broadened()).isFalse();                 // 가까운 후보는 같은 지역으로 충분했다
+        assertThat(ids(response)).doesNotContain(11L, 12L, 13L, 14L);   // 이미 일정에 있는 곳(다른 날 포함)
         assertThat(response.night()).isFalse();
         assertThat(response.stopId()).isNull();                     // 테스트 자료의 항목은 저장 전이라 id가 없다
     }
@@ -372,8 +374,6 @@ class ItineraryAttractionEditServiceTest {
 
     @Test
     void 후보에_없는_관광지는_바꿀_수_없다() {
-        assertThatThrownBy(() -> service.replace(USER_ID, TRIP_ID, 1L, 33L))   // 다른 지역
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("넣을 수 없는");
         assertThatThrownBy(() -> service.replace(USER_ID, TRIP_ID, 1L, 14L))   // 다른 날에 이미 쓴 곳
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.replace(USER_ID, TRIP_ID, 1L, 999L))

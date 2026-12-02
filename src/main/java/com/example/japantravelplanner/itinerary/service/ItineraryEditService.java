@@ -551,10 +551,11 @@ public class ItineraryEditService {
         List<RestaurantCandidate> found = meal == Meal.CAFE
                 ? restaurantFinder.findCafe(anchor.lat(), anchor.lng(), target.filter(), excludedIds(target),
                         target.day().getDate(), cafeProperties.getSearchRadii(), maxYen,
-                        cafeProperties.getDistancePenalty(), limit)
+                        cafeProperties.getDistancePenalty(), limit, restaurantFinder.listMinCandidates())
                 : wantedGenres == null || wantedGenres.isEmpty()
+                // 사용자가 고르는 목록이라 더 넓게 (12-02). 고른 식당 확인(findChosen)도 같은 search 라 목록에 보인 곳은 통과한다
                 ? restaurantFinder.find(anchor.lat(), anchor.lng(), meal, maxYen,
-                        target.filter(), excludedIds(target), limit)
+                        target.filter(), excludedIds(target), limit, null, restaurantFinder.listMinCandidates())
                 : restaurantFinder.findWanted(anchor.lat(), anchor.lng(), meal, maxYen,
                         target.filter(), excludedIds(target), limit, wantedGenres);
         return new Search(meal, maxYen, previous, found);

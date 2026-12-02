@@ -22,6 +22,11 @@ public class RestaurantFinder {
     private final RestaurantRepository restaurantRepository;
     private final MealProperties props;
 
+    /** 사용자가 고르는 후보 목록에서 반경을 넓히는 기준 수 (12-02) */
+    public int listMinCandidates() {
+        return props.getListMinCandidates();
+    }
+
     /** 방문 날짜를 따지지 않고 찾는다 (정기 휴일 식당도 포함) */
     public List<RestaurantCandidate> find(double lat, double lng, Meal meal, int maxYen,
                                           FoodFilter filter, Set<Long> excludeIds, int limit) {
@@ -33,6 +38,15 @@ public class RestaurantFinder {
      */
     public List<RestaurantCandidate> find(double lat, double lng, Meal meal, int maxYen,
                                           FoodFilter filter, Set<Long> excludeIds, int limit, LocalDate visitDate) {
+        return find(lat, lng, meal, maxYen, filter, excludeIds, limit, visitDate, props.getMinCandidates());
+    }
+
+    /**
+     * @param minCount 반경 안에 체인점이 아닌 후보가 이만큼 모이면 더 넓히지 않는다
+     *                 (일정 생성은 minCandidates, 사용자가 고르는 목록은 listMinCandidates)
+     */
+    public List<RestaurantCandidate> find(double lat, double lng, Meal meal, int maxYen, FoodFilter filter,
+                                          Set<Long> excludeIds, int limit, LocalDate visitDate, int minCount) {
         // ① 예산 안에서 반경을 넓혀가며. 후보가 minCandidates곳 이상이 되면 멈춘다
         //    넓은 반경의 결과에는 가까운 곳이 이미 들어 있고, 거리 감점이 있어서 가까운 곳이 계속 유리하다
         List<RestaurantCandidate> nearest = List.of();
@@ -44,7 +58,7 @@ public class RestaurantFinder {
             nearest = found;
             nearestRadius = radius;
             // 체인점은 어디에나 많아서 세지 않는다 (체인점 3곳으로 500m 에서 멈추면 1km 안의 타베로그 식당을 못 본다)
-            if (found.stream().filter(c -> !isChainCandidate(c)).count() >= props.getMinCandidates()) break;
+            if (found.stream().filter(c -> !isChainCandidate(c)).count() >= minCount) break;
         }
         if (!nearest.isEmpty()) {
             log.info("[Meal] {} 반경 {}m, 상한 {}엔 → {}곳", meal, nearestRadius, maxYen, nearest.size());
@@ -273,7 +287,16 @@ public class RestaurantFinder {
      */
     public List<RestaurantCandidate> findCafe(double lat, double lng, FoodFilter filter, Set<Long> excludeIds, LocalDate visitDate,
                                               List<Integer> radii, int maxYen, double distancePenalty, int limit) {
-        for (int radius : radii) {
+        return findCafe(lat, lng, filter, excludeIds, visitDate, radii, maxYen, distancePenalty, limit, 1);
+    }
+
+    /** @param minCount 평점 있는 카페가 이만큼 모이면 더 넓히지 않는다 (마지막 반경에서는 있는 만큼) */
+    public List<RestaurantCandidate> findCafe(double lat, double lng, FoodFilter filter, Set<Long> excludeIds, LocalDate visitDate,
+                                              List<Integer> radii, int maxYen, double distancePenalty, int limit,
+                                              int minCount) {
+        for (int ri = 0; ri < radii.size(); ri++) {
+            int radius = radii.get(ri);
+            boolean last = ri == radii.size() - 1;
             List<RestaurantCandidate> found = new ArrayList<>();
             List<RestaurantCandidate> chains = new ArrayList<>();
             for (Restaurant r : restaurantRepository.findWithinRadius(lat, lng, radius)) {
@@ -293,6 +316,7 @@ public class RestaurantFinder {
             }
             // 평점 있는 카페가 이 반경에 없으면 체인 카페 (소도시: 히로시마 평점 있는 카페 3곳, 11-22)
             List<RestaurantCandidate> pick = found.isEmpty() ? chains : found;
+            if (minCount > 1 && !last && found.size() < minCount) continue;   // 고르는 목록이면 더 넓은 반경에서 (넓은 반경에 가까운 곳도 들어 있다)
             if (!pick.isEmpty()) {
                 pick.sort(Comparator.comparingDouble(RestaurantCandidate::score).reversed());
                 log.info("[Cafe] 반경 {}m → {}곳{}", radius, pick.size(), found.isEmpty() ? " (chain)" : "");

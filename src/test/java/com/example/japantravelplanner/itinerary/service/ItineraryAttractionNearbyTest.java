@@ -155,7 +155,7 @@ class ItineraryAttractionNearbyTest {
 
         AttractionCandidatesResponseDto response = service.candidates(USER_ID, TRIP_ID, STAIRS_STOP_ID);
 
-        assertThat(ids(response)).containsExactly(43L, 41L);   // 점수순, 먼 공원(44)은 3km 밖이라 제외
+        assertThat(ids(response)).containsExactly(43L, 41L, 44L);   // 3km 안이 먼저, 먼 공원(44)은 맨 뒤 (12-02)
         assertThat(response.broadened()).isTrue();
         assertThat(response.candidates()).allMatch(c -> !c.sameZone());
     }
@@ -169,7 +169,7 @@ class ItineraryAttractionNearbyTest {
 
         AttractionCandidatesResponseDto response = service.candidates(USER_ID, TRIP_ID, STAIRS_STOP_ID);
 
-        assertThat(ids(response)).containsExactly(51L, 52L, 53L);
+        assertThat(ids(response)).containsExactly(51L, 52L, 53L, 41L);   // 다른 지역은 점수가 높아도 뒤에
         assertThat(response.broadened()).isFalse();
     }
 
@@ -188,12 +188,13 @@ class ItineraryAttractionNearbyTest {
     }
 
     @Test
-    void 삼킬로_안에_아무것도_없으면_빈_목록이고_broadened는_false다() {
+    void 삼킬로_안에_아무것도_없으면_같은_도시의_먼_곳만_오고_broadened는_false다() {
         pool(scored(farPark, TripZone.ASAKUSA_UENO, 4.9));
 
         AttractionCandidatesResponseDto response = service.candidates(USER_ID, TRIP_ID, STAIRS_STOP_ID);
 
-        assertThat(response.candidates()).isEmpty();
+        assertThat(ids(response)).containsExactly(44L);
+        assertThat(response.candidates().get(0).travel().distanceMeters()).isGreaterThan(3000);   // 화면에 거리가 보인다
         assertThat(response.broadened()).isFalse();
     }
 
@@ -228,10 +229,21 @@ class ItineraryAttractionNearbyTest {
     }
 
     @Test
-    void 삼킬로_밖의_다른_지역_장소로는_교체할_수_없다() {
+    void 삼킬로_밖이라도_같은_도시의_목록에_보인_장소로_교체할_수_있다() {
         pool(scored(farPark, TripZone.ASAKUSA_UENO, 4.9));
 
-        assertThatThrownBy(() -> service.replace(USER_ID, TRIP_ID, STAIRS_STOP_ID, 44L))
+        service.replace(USER_ID, TRIP_ID, STAIRS_STOP_ID, 44L);
+
+        ArgumentCaptor<Itinerary> captor = ArgumentCaptor.forClass(Itinerary.class);
+        verify(itineraryRepository).saveAndFlush(captor.capture());
+        assertThat(captor.getValue().getDays().get(0).getStops().get(1).getAttraction().getId()).isEqualTo(44L);
+    }
+
+    @Test
+    void 같은_도시_점수_목록에_없는_장소로는_교체할_수_없다() {
+        pool(scored(farPark, TripZone.ASAKUSA_UENO, 4.9));
+
+        assertThatThrownBy(() -> service.replace(USER_ID, TRIP_ID, STAIRS_STOP_ID, 999L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("넣을 수 없는");
         verify(itineraryRepository, never()).saveAndFlush(any());

@@ -354,9 +354,10 @@ class ItineraryStopEditServiceTest {
         assertThat(response.dayNumber()).isEqualTo(1);
         assertThat(response.position()).isEqualTo(5);
         assertThat(response.broadened()).isFalse();
-        assertThat(response.candidates()).extracting(CandidateDto::id).containsExactly(31L, 32L, 34L, 36L);
+        // 같은 지역이 먼저, 그 뒤에 같은 도시의 다른 지역(33) (12-02)
+        assertThat(response.candidates()).extracting(CandidateDto::id).containsExactly(31L, 32L, 34L, 36L, 33L);
         assertThat(response.candidates()).allMatch(c -> c.shiftMinutes() > 0);
-        assertThat(response.candidates()).allMatch(CandidateDto::sameZone);
+        assertThat(response.candidates()).extracting(CandidateDto::sameZone).containsExactly(true, true, true, true, false);
     }
 
     @Test
@@ -372,7 +373,7 @@ class ItineraryStopEditServiceTest {
 
         // 첫날 맨 앞(기준: 첫 장소인 공원): 다른 지역 장소는 3km보다 멀다
         AddAttractionCandidatesResponseDto far = service.addCandidates(USER_ID, TRIP_ID, 1, 0);
-        assertThat(far.candidates()).extracting(CandidateDto::id).containsExactly(31L);
+        assertThat(far.candidates()).extracting(CandidateDto::id).containsExactly(31L, 33L);   // 먼 곳은 뒤에
         assertThat(far.broadened()).isFalse();
     }
 
@@ -399,6 +400,14 @@ class ItineraryStopEditServiceTest {
         service.addAttraction(USER_ID, TRIP_ID, 2, 31L, 2, null);
 
         assertThat(names(savedItinerary().getDays().get(1))).containsExactly("둘째 날 장소", "저녁집", "가까운 공원");
+    }
+
+    @Test
+    void 같은_도시의_먼_다른_지역_관광지도_목록에서_골라_넣을_수_있다() {
+        // 첫날 맨 앞: 다른 지역 장소(33)는 3km 밖이지만 목록 뒤쪽에 보이므로 넣을 수 있다 (12-02)
+        service.addAttraction(USER_ID, TRIP_ID, 1, 33L, 0, null);
+
+        assertThat(names(savedItinerary().getDays().get(0)).get(0)).isEqualTo("다른 지역 장소");
     }
 
     @Test

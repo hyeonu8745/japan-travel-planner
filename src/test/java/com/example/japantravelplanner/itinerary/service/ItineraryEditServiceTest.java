@@ -105,7 +105,7 @@ class ItineraryEditServiceTest {
         when(filterResolver.resolveFor(any(), any())).thenReturn(new FoodFilter(Set.of(), Set.of(), false));
         when(typeLabels.toVisibleLabels(any())).thenReturn(List.of("관광명소"));
         when(itineraryRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt()))
+        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt(), any(), anyInt()))
                 .thenReturn(List.of());
 
         latest = itinerary(trip);
@@ -157,7 +157,7 @@ class ItineraryEditServiceTest {
     }
 
     private void finderReturns(RestaurantCandidate... candidates) {
-        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt()))
+        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt(), any(), anyInt()))
                 .thenReturn(List.of(candidates));
     }
 
@@ -197,7 +197,7 @@ class ItineraryEditServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Set<Long>> excluded = ArgumentCaptor.forClass(Set.class);
         verify(finder).find(eq(35.69), eq(139.70), eq(Meal.LUNCH), eq(3100), any(FoodFilter.class),
-                excluded.capture(), eq(ItineraryEditService.CANDIDATE_LIMIT));
+                excluded.capture(), eq(ItineraryEditService.CANDIDATE_LIMIT), any(), anyInt());
         assertThat(excluded.getValue()).containsExactlyInAnyOrder(21L, 22L, 23L);
     }
 
@@ -215,7 +215,7 @@ class ItineraryEditServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Set<Long>> excluded = ArgumentCaptor.forClass(Set.class);
         verify(finder).find(anyDouble(), anyDouble(), eq(Meal.LUNCH), eq(3100), any(FoodFilter.class),
-                excluded.capture(), eq(ItineraryEditService.CANDIDATE_LIMIT));
+                excluded.capture(), eq(ItineraryEditService.CANDIDATE_LIMIT), any(), anyInt());
         assertThat(excluded.getValue()).containsExactlyInAnyOrder(21L, 22L, 23L);   // 일정에 이미 있는 곳은 빼고
     }
 
@@ -238,7 +238,7 @@ class ItineraryEditServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Set<Long>> excluded = ArgumentCaptor.forClass(Set.class);
         verify(finder).find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class),
-                excluded.capture(), anyInt());
+                excluded.capture(), anyInt(), any(), anyInt());
         assertThat(excluded.getValue()).contains(99L, 21L);
     }
 
@@ -563,7 +563,7 @@ class ItineraryEditServiceTest {
         Restaurant oldCafe = restaurant(51, "원래 카페", "カフェ");
         Restaurant newCafe = restaurant(52, "새 카페", "喫茶店");
         useCafeItinerary(oldCafe);
-        when(finder.findCafe(anyDouble(), anyDouble(), any(), anySet(), any(), anyList(), anyInt(), anyDouble(), anyInt()))
+        when(finder.findCafe(anyDouble(), anyDouble(), any(), anySet(), any(), anyList(), anyInt(), anyDouble(), anyInt(), anyInt()))
                 .thenReturn(List.of(candidate(newCafe, false)));
 
         StopCandidatesResponseDto response = service.candidates(USER_ID, TRIP_ID, 9L);
@@ -575,9 +575,9 @@ class ItineraryEditServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Set<Long>> excluded = ArgumentCaptor.forClass(Set.class);
         verify(finder).findCafe(anyDouble(), anyDouble(), any(), excluded.capture(), any(), anyList(), eq(2500), anyDouble(),
-                eq(ItineraryEditService.CANDIDATE_LIMIT));
+                eq(ItineraryEditService.CANDIDATE_LIMIT), anyInt());
         assertThat(excluded.getValue()).contains(51L, 21L, 22L);
-        verify(finder, never()).find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt());
+        verify(finder, never()).find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt(), any(), anyInt());
     }
 
     @Test
@@ -585,7 +585,7 @@ class ItineraryEditServiceTest {
         Restaurant oldCafe = restaurant(51, "원래 카페", "カフェ");
         Restaurant newCafe = restaurant(52, "새 카페", "喫茶店");
         useCafeItinerary(oldCafe);
-        when(finder.findCafe(anyDouble(), anyDouble(), any(), anySet(), any(), anyList(), anyInt(), anyDouble(), anyInt()))
+        when(finder.findCafe(anyDouble(), anyDouble(), any(), anySet(), any(), anyList(), anyInt(), anyDouble(), anyInt(), anyInt()))
                 .thenReturn(List.of(candidate(newCafe, false)));
 
         service.replace(USER_ID, TRIP_ID, 9L, 52L);

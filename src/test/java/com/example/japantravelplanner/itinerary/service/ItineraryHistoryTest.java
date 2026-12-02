@@ -302,7 +302,7 @@ class ItineraryHistoryTest {
         ItineraryStop lunchStop = v2.getDays().get(0).getStops().get(1);
         when(stopRepository.findById(7L)).thenReturn(Optional.of(lunchStop));
         Restaurant next = restaurant(51, "새 점심집", "寿司");
-        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt()))
+        when(finder.find(anyDouble(), anyDouble(), any(Meal.class), anyInt(), any(FoodFilter.class), anySet(), anyInt(), any(), anyInt()))
                 .thenReturn(List.of(new RestaurantCandidate(next, 100, 3.9, false)));
 
         editService.replace(USER_ID, TRIP_ID, 7L, 51L);
@@ -311,4 +311,4 @@ class ItineraryHistoryTest {
         assertThat(saved.getSource()).isEqualTo(ItinerarySource.EDITED);
         assertThat(saved.getChangeNote()).isEqualTo("DAY1 점심: 바꾼 점심집 → 새 점심집");
     }
-}
+}

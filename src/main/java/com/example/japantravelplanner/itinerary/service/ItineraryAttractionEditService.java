@@ -69,8 +69,11 @@ import java.util.stream.Collectors;
 @Service
 public class ItineraryAttractionEditService {
 
-    /** 후보로 보여주는 관광지 수 */
+    /** 후보로 보여주는 가까운 관광지 수 (같은 지역 · 3km 안) */
     static final int CANDIDATE_LIMIT = 10;
+
+    /** 후보 목록 전체 수: 가까운 곳 뒤에 그날 도시의 다른 지역 관광지를 점수 순으로 채운다 (12-02, 직접 짤 때 멀리도 고르게) */
+    static final int BROWSE_LIMIT = 20;
 
     /** 같은 지역의 후보가 이 수보다 적으면 가까운 다른 지역 관광지도 후보에 넣는다 */
     static final int MIN_SAME_ZONE_CANDIDATES = 3;
@@ -136,13 +139,16 @@ public class ItineraryAttractionEditService {
     public AttractionCandidatesResponseDto candidates(Long userId, Long tripId, Long stopId) {
         return versions.read(() -> {
             Target target = load(userId, tripId, stopId);
-            List<ScoredAttraction> found = findCandidates(target).stream().limit(CANDIDATE_LIMIT).toList();
-            return toCandidatesResponse(target, found);
+            List<ScoredAttraction> near = findCandidates(target);
+            List<ScoredAttraction> found = browse(near, eligible(target), CANDIDATE_LIMIT, BROWSE_LIMIT);
+            boolean broadened = near.stream().limit(CANDIDATE_LIMIT).anyMatch(c -> c.zone() != target.day().getZone());
+            return toCandidatesResponse(target, found, broadened);
         });
     }
 
     /** 후보 → 응답 (앞 장소에서의 이동, 하루 끝이 얼마나 바뀌는지, 시간 안에 들어가는지) */
-    private AttractionCandidatesResponseDto toCandidatesResponse(Target target, List<ScoredAttraction> found) {
+    private AttractionCandidatesResponseDto toCandidatesResponse(Target target, List<ScoredAttraction> found,
+                                                                 boolean broadened) {
         // 앞 장소에서 각 후보까지의 이동 (이동 시간 표는 한 번만 만든다)
         List<TravelPoint> points = new ArrayList<>();
         points.add(target.previous());
@@ -167,7 +173,6 @@ public class ItineraryAttractionEditService {
                     found.get(i).zone() == target.day().getZone(), a.getNameKo(),
                     a.isMustSee(), ItineraryResponseDto.PhotoDto.of(a.getPhoto())));
         }
-        boolean broadened = candidates.stream().anyMatch(c -> !c.sameZone());
         return new AttractionCandidatesResponseDto(target.stop().getId(), target.night(), broadened, candidates);
     }
 
@@ -186,7 +191,7 @@ public class ItineraryAttractionEditService {
         if (Objects.equals(stop.getAttraction().getId(), attractionId)) {
             throw new BadRequestException("이미 이 관광지로 정해져 있어요.");
         }
-        Attraction replacement = findCandidates(target).stream()
+        Attraction replacement = eligible(target).stream()   // 목록에 보이는 먼 곳도 고를 수 있게 그날 도시 전체 (12-02)
                 .map(ScoredAttraction::attraction)
                 .filter(a -> Objects.equals(a.getId(), attractionId))
                 .findFirst()
@@ -418,17 +423,7 @@ public class ItineraryAttractionEditService {
      * 바꿀 곳이 하나도 없는 막다른 길이 되기 때문이다.
      */
     private List<ScoredAttraction> findCandidates(Target target) {
-        Set<Long> used = usedAttractionIds(target.latest());
-        List<ScoredAttraction> eligible = attractionScorer
-                .score(attractionRepository.findAll(), ItineraryPlanner.interestsOf(target.trip()), java.util.Set.of(),
-                        target.day().getZone().getCity(), target.trip().tasteOrNone())   // 그날 도시 (당일치기 날은 그 도시)
-                .stream()
-                .filter(c -> !used.contains(c.attraction().getId()))
-                .filter(c -> !target.night() || NightSpots.isNightCandidate(c.attraction()))
-                .filter(c -> !com.example.japantravelplanner.itinerary.candidate.SeasonalClosures
-                        .closedOn(c.attraction(), target.day().getDate()))   // 그날 닫는 곳 (11-22)
-                .sorted(Comparator.comparingDouble(ScoredAttraction::score).reversed())
-                .toList();
+        List<ScoredAttraction> eligible = eligible(target);
 
         List<ScoredAttraction> sameZone = eligible.stream()
                 .filter(c -> c.zone() == target.day().getZone())
@@ -446,6 +441,37 @@ public class ItineraryAttractionEditService {
         List<ScoredAttraction> result = new ArrayList<>(sameZone);
         result.addAll(nearby);
         return result;
+    }
+
+    /**
+     * 후보 목록: 가까운 후보(near) 앞에서 nearLimit 곳, 그 뒤에 그날 도시의 나머지 관광지를 점수 순으로 total 곳까지 (12-02).
+     * 가까운 곳만 보이면 직접 일정을 짤 때 같은 도시의 먼 명소를 고를 수 없어서.
+     */
+    static List<ScoredAttraction> browse(List<ScoredAttraction> near, List<ScoredAttraction> all,
+                                         int nearLimit, int total) {
+        List<ScoredAttraction> result = new ArrayList<>(near.stream().limit(nearLimit).toList());
+        Set<Long> ids = new java.util.HashSet<>();
+        result.forEach(c -> ids.add(c.attraction().getId()));
+        for (ScoredAttraction c : all) {
+            if (result.size() >= total) break;
+            if (ids.add(c.attraction().getId())) result.add(c);
+        }
+        return result;
+    }
+
+    /** 그날 도시에서 일정에 아직 안 쓴, 그날 열린 관광지 (점수 순. 야경 자리는 야경 장소만) */
+    private List<ScoredAttraction> eligible(Target target) {
+        Set<Long> used = usedAttractionIds(target.latest());
+        return attractionScorer
+                .score(attractionRepository.findAll(), ItineraryPlanner.interestsOf(target.trip()), java.util.Set.of(),
+                        target.day().getZone().getCity(), target.trip().tasteOrNone())   // 그날 도시 (당일치기 날은 그 도시)
+                .stream()
+                .filter(c -> !used.contains(c.attraction().getId()))
+                .filter(c -> !target.night() || NightSpots.isNightCandidate(c.attraction()))
+                .filter(c -> !com.example.japantravelplanner.itinerary.candidate.SeasonalClosures
+                        .closedOn(c.attraction(), target.day().getDate()))   // 그날 닫는 곳 (11-22)
+                .sorted(Comparator.comparingDouble(ScoredAttraction::score).reversed())
+                .toList();
     }
 
     /** 일정에 이미 쓴 관광지 id */
