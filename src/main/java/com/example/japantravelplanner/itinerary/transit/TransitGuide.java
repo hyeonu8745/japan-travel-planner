@@ -41,6 +41,7 @@ public class TransitGuide {
     static final int NEAR_LIMIT = 6;
     static final int NEAR_POOL = 150;   // 12-02: 60 → 150 (아라시야마처럼 정류장이 촘촘하면 700m 의 JR 역이 60곳 안에 안 들었다)
     static final int EXTRA_RAIL = 3;
+    static final int RAIL_STATIONS_PER_LINE = 2;
     static final double MIN_LEG_METERS = 600;
     static final double WALK_PER_MIN = 80;
     static final double RAIL_PER_MIN = 600;
@@ -525,7 +526,7 @@ public class TransitGuide {
     private static List<int[]> usableNear(TransitGraph g, double lat, double lng, double radius) {
         List<int[]> result = new ArrayList<>();
         int extra = 0;
-        java.util.Set<String> railLines = new java.util.HashSet<>();   // 이미 넣은 역에 서는 철도 노선 이름
+        Map<String, Integer> railLines = new HashMap<>();   // 철도 노선 이름 → 넣은 역 수
         for (int[] n : g.near(lat, lng, radius, NEAR_POOL)) {
             boolean usable = g.stopsAt(n[0]).stream().anyMatch(s -> usable(g.line(s.line())));
             if (!usable) continue;
@@ -534,12 +535,14 @@ public class TransitGuide {
             // 가까운 역 6곳 + 버스 정류장에 밀린 철도역 (교토 시내처럼 정류장이 촘촘한 곳).
             // 12-02: 철도역 수가 아니라 아직 없는 철도 노선의 가장 가까운 역을 넣는다 — 아라시야마는 란덴·도롯코 역이 먼저 차서
             // 786m 의 JR 사가아라시야마역(교토역 직통)이 빠지고 버스 19정거장이 나왔다
+            // 같은 노선은 가까운 역 두 곳까지 (12-02: 기요미즈데라는 게이한 기온시조 1,247m·기요미즈고조 1,266m 가
+            // 거의 같아, 한 곳만 넣으면 한 정거장 더 가는 기온시조로 바뀌었다 → 둘 다 넣고 비교 값으로)
             if (result.size() < NEAR_LIMIT) {
                 result.add(n);
-                railLines.addAll(rails);
-            } else if (extra < EXTRA_RAIL && rails.stream().anyMatch(l -> !railLines.contains(l))) {
+                rails.forEach(l -> railLines.merge(l, 1, Integer::sum));
+            } else if (extra < EXTRA_RAIL * 2 && rails.stream().anyMatch(l -> railLines.getOrDefault(l, 0) < RAIL_STATIONS_PER_LINE)) {
                 result.add(n);
-                railLines.addAll(rails);
+                rails.forEach(l -> railLines.merge(l, 1, Integer::sum));
                 extra++;
             }
         }

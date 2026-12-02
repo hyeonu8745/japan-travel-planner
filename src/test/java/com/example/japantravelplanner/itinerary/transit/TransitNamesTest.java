@@ -246,6 +246,31 @@ class TransitNamesTest {
     }
 
     @Test
+    void 같은_노선의_비슷한_거리_두_역은_둘_다_보고_덜_타는_역을_고른다() {
+        // 목적지 근처에 버스 정류장 6곳이 먼저 차고, 같은 철도 노선의 역이 1.2km(한 정거장 더)·1.25km(덜 탐)에 있다
+        double toLat = 35.000, toLng = 135.800;
+        List<TransitGraph.StopRow> stops = new java.util.ArrayList<>(List.of(
+                st("O", 35.000, 135.700), st("Q", 35.0005, 135.700),
+                st("NEAR", 35.0108, 135.800),     // 약 1.2km, 탄 역에서 3정거장
+                st("GOJO", 34.9888, 135.800)));   // 약 1.25km, 2정거장
+        List<String> busStops = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            stops.add(st("b" + i, 35.000 + 0.0005 * (i + 1), 135.800));
+            busStops.add("b" + i);
+        }
+        busStops.add(0, "Q");
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("bus", "bus", "1", "1", "市バス", null, busStops),
+                new TransitGraph.RouteRow("rail", "train", null, "京阪本線", "京阪", null, List.of("O", "X1", "GOJO", "NEAR")));
+        stops.add(st("X1", 34.995, 135.750));
+        TransitGuide guide = new TransitGuide(new TransitGraph(stops, routes));
+
+        var rail = guide.options(35.000, 135.700, toLat, toLng, null).stream()
+                .filter(o -> o.kind().equals(TransitGuide.RAIL_ONLY)).findFirst().orElseThrow();
+        assertThat(rail.route().toStation()).isEqualTo("GOJO");
+    }
+
+    @Test
     void 기요미즈데라는_정문_쪽으로_길을_찾는다() {
         // 본당 좌표로 찾으면 남쪽 뒷길 정류장(池田町)이 나왔다 → 니오몬, 五条坂·清水道 쪽
         double[] gate = Entrances.of("清水寺").orElseThrow();
