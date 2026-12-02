@@ -137,6 +137,19 @@ class ChatServiceTest {
     }
 
     @Test
+    void AI가_분위기를_물으면_서버가_다음_질문으로_바꿔_저장한다() {
+        when(chatMessageRepository.existsByTripId(TRIP_ID)).thenReturn(true);
+        when(openAiClient.generateJson(any(), anyString(), anyString(), anyMap()))
+                .thenReturn(ai("오후 6시 출발이시군요. 다음으로, 여행 중 어떤 분위기를 선호하시나요? "
+                        + "조용한 곳을 좋아하시나요, 아니면 활기찬 분위기를 원하시나요?", false));
+
+        var response = service.sendMessage(USER_ID, TRIP_ID, "오후 6시");
+
+        assertThat(response.assistantMessage().content()).doesNotContain("분위기")
+                .startsWith("오후 6시 출발이시군요.").endsWith(ReplyFlow.MOBILITY_QUESTION);
+    }
+
+    @Test
     void AI가_준비를_미뤄도_충분히_들었으면_서버가_준비로_넘기고_제안한다() {
         // 10-16 프론트 테스트: 14번을 답해도 AI가 분위기·음식을 다시 물으며 준비를 미뤘다
         when(chatMessageRepository.existsByTripId(TRIP_ID)).thenReturn(true);

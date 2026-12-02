@@ -219,6 +219,8 @@ public class ChatService {
         boolean ready = result.readyToGenerate() || ReadyCheck.enough(userTurns, constraints);
         boolean forced = ready && !result.readyToGenerate();
 
+        // ③-0 분위기는 묻지 않는다: AI 가 물어도 서버가 다음 질문으로 바꾼다 (12-02)
+        reply = ReplyFlow.dropMoodQuestion(reply, constraints);
         // ③ 준비 전에는 답이 질문으로 끝나게 (AI 가 "잘 전달되었습니다!"처럼 대화를 끊지 않게)
         reply = ReplyFlow.keepGoing(reply, ready, result.userWantsGeneration());
 
