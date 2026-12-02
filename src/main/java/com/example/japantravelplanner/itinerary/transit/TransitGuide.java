@@ -75,7 +75,7 @@ public class TransitGuide {
     }
 
     /** 테스트용: 그래프를 직접 준다 */
-    TransitGuide(TransitGraph graph) {
+    public TransitGuide(TransitGraph graph) {
         this.jdbc = null;
         this.graph = graph;
     }
@@ -595,6 +595,11 @@ public class TransitGuide {
     /** 시내 구간에 쓸 노선인지 (따로 요금이 드는 특급·신칸센은 뺀다) */
     static boolean usable(TransitGraph.Line line) {
         return line.name() != null && !PAID_EXPRESS.matcher(line.name()).find();
+    }
+
+    /** 노선 데이터가 있는지 (DB 표가 비었거나 못 읽었으면 false) */
+    public boolean loaded() {
+        return graph().stationCount() > 0;
     }
 
     /** 처음 쓸 때 DB에서 한 번 읽는다 */

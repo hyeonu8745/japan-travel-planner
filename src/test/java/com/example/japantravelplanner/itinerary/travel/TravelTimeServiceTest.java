@@ -36,6 +36,27 @@ class TravelTimeServiceTest {
         assertThat(relaxed.mode()).isEqualTo(LegMode.TRANSIT);
     }
 
+    @Test
+    void 탈_노선이_없는_가까운_곳은_도보_기준이_짧아도_걸어간다() {
+        // 12-02 나고야성 → 근처 카페: "대중교통 16분"인데 지도에 경로가 없었다. 노선 데이터는 있는데 두 곳 사이를 잇는 노선이 없을 때
+        var graph = new com.example.japantravelplanner.itinerary.transit.TransitGraph(
+                List.of(new com.example.japantravelplanner.itinerary.transit.TransitGraph.StopRow("far1", "먼역1", null, null, 35.80, 139.90),
+                        new com.example.japantravelplanner.itinerary.transit.TransitGraph.StopRow("far2", "먼역2", null, null, 35.81, 139.91)),
+                List.of(new com.example.japantravelplanner.itinerary.transit.TransitGraph.RouteRow("l", "train", null, "線", "X", null,
+                        List.of("far1", "far2"))));
+        TravelTimeService withLines = new TravelTimeService(new TravelProperties(), null,
+                new com.example.japantravelplanner.itinerary.transit.TransitGuide(graph));
+
+        assertThat(withLines.buildMatrix(List.of(hotel, gyoen), LegMode.TRANSIT, 10).get(0, 1).mode()).isEqualTo(LegMode.WALK);
+        // 1.5km 넘게 먼 곳은 그대로 대중교통 (노선이 없어도 걷게 하지 않는다)
+        assertThat(withLines.buildMatrix(List.of(hotel, senso), LegMode.TRANSIT, 10).get(0, 1).mode()).isEqualTo(LegMode.TRANSIT);
+        // 노선 데이터가 아예 없으면 예전과 같게
+        TravelTimeService empty = new TravelTimeService(new TravelProperties(), null,
+                new com.example.japantravelplanner.itinerary.transit.TransitGuide(
+                        com.example.japantravelplanner.itinerary.transit.TransitGraph.EMPTY));
+        assertThat(empty.buildMatrix(List.of(hotel, gyoen), LegMode.TRANSIT, 10).get(0, 1).mode()).isEqualTo(LegMode.TRANSIT);
+    }
+
     // ── 렌트카 ──
 
     @Test

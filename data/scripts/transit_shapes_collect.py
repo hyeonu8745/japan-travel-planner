@@ -6,12 +6,12 @@
     정리만 다시:        python data/scripts/transit_shapes_collect.py --build
 
 출력 (.gitignore, data/osm_rail/)
-- raw/shapes_<번호>.json : Overpass 원본 (노선 30개씩, 받은 묶음은 다음 실행에서 건너뜀 → 끊겨도 이어 받기)
+- raw/shapes_<번호>.json : Overpass 원본 (노선 6개씩, 받은 묶음은 다음 실행에서 건너뜀 → 끊겨도 이어 받기)
 - shapes.json            : {노선 아이디: [[위도, 경도], …]} — 이은 선을 10m 기준으로 줄이고 소수 5자리
 그다음 python data/scripts/transit_build.py 가 clean_transit.json 의 노선마다 shape 로 붙이고,
 서버 transit 프로필(gradlew bootRun --args="--spring.profiles.active=transit")이 DB 에 넣는다.
 
-공용 서버라 osm_rail_collect.py 의 받기(ask: 서버 바꾸기·쉬기)를 그대로 쓴다. 출처 표시: "© OpenStreetMap contributors" (ODbL).
+공용 서버 3곳(osm_rail_collect.py 와 같은 목록)을 돌려 묻고, 다 실패하면 묶음을 반으로 나눠 다시 묻는다. 출처 표시: "© OpenStreetMap contributors" (ODbL).
 """
 import glob
 import json
@@ -27,7 +27,7 @@ DATA = os.path.join(ROOT, "data")
 OSM = os.path.join(DATA, "osm_rail")
 RAW = os.path.join(OSM, "raw")
 OUT = os.path.join(OSM, "shapes.json")
-BATCH = 30
+BATCH = 6            # 12-02: 30개씩은 긴 JR 노선 좌표가 커서 서버가 502 → 작게, 그래도 실패하면 반으로 나눠 다시
 TOLERANCE_M = 10
 TRACK_ROLES = {"", "forward", "backward", "main", "route"}   # 승강장(platform)·정류장(stop) 아닌 선로·도로
 
@@ -45,11 +45,33 @@ def route_ids():
 
 
 def query(ids):
-    return f"[out:json][timeout:240];rel(id:{','.join(map(str, ids))});out body;way(r);out geom;"
+    # 관계는 구성원 순서만(태그 없이), way 는 좌표만(skel) → 응답을 가볍게
+    return f"[out:json][timeout:180];rel(id:{','.join(map(str, ids))});out skel;way(r);out skel geom qt;"
+
+
+def fetch(chunk, label):
+    """서버 3곳을 한 번씩 돌려 묻고, 다 실패하면 묶음을 반으로 나눠 다시 (노선 하나까지). 끝내 못 받은 노선은 빼고 돌려준다"""
+    from osm_rail_collect import OVERPASS, post
+    for attempt in range(2):
+        for server in OVERPASS:
+            try:
+                part = post(server, {"data": query(chunk)})
+                remark = part.get("remark") or ""
+                if "runtime error" in remark or "timed out" in remark or "out of memory" in remark:
+                    raise RuntimeError(remark[:60])
+                return part.get("elements", [])
+            except Exception as e:
+                print(f"    {label} 실패({server.split('/')[2]}: {str(e)[:60]})")
+                time.sleep(5)
+        time.sleep(20)
+    if len(chunk) == 1:
+        print(f"    {label} 노선 {chunk[0]} 못 받음 (역을 잇는 선으로)")
+        return []
+    half = len(chunk) // 2
+    return fetch(chunk[:half], label + "a") + fetch(chunk[half:], label + "b")
 
 
 def collect():
-    from osm_rail_collect import ask   # 같은 폴더: 서버 3곳 돌려 쓰기·실패하면 쉬기
     os.makedirs(RAW, exist_ok=True)
     ids = route_ids()
     batches = [ids[i:i + BATCH] for i in range(0, len(ids), BATCH)]
@@ -58,14 +80,11 @@ def collect():
         path = os.path.join(RAW, f"shapes_{n:03d}.json")
         if os.path.exists(path):
             continue
-        part = ask(query(chunk), f"shapes {n + 1}/{len(batches)}")
-        if part is None:
-            print(f"  {n + 1}/{len(batches)} 못 받음 → 다음 실행에서 다시")
-            continue
+        elements = fetch(chunk, f"shapes {n + 1}/{len(batches)}")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"ids": chunk, "elements": part.get("elements", [])}, f, ensure_ascii=False)
-        print(f"  {n + 1}/{len(batches)} 받음 ({len(part.get('elements', []))})")
-        time.sleep(2)
+            json.dump({"ids": chunk, "elements": elements}, f, ensure_ascii=False)
+        print(f"  {n + 1}/{len(batches)} 받음 ({len(elements)})")
+        time.sleep(1)
 
 
 def meters(a, b):
