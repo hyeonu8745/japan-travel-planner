@@ -345,10 +345,10 @@ public class TransitGuide {
 
     /**
      * 타도 소용없는 길 (12-02 전 도시 점검): 탄 역 근처(400m)로 다시 돌아와 내리거나(긴테쓰나라 → 신오미야 → 긴테쓰나라,
-     * 가마쿠라 → 와다즈카 → 가마쿠라), 역까지·역에서 걷는 거리 합이 그냥 걸어가는 거리의 80% 이상인 길
-     * (히로시마역 → 걸어서 이나리마치 → 히로시마역 → 걸어서 슛케이엔)
+     * 가마쿠라 → 와다즈카 → 가마쿠라), 역까지·역에서 걷는 거리 합이 그냥 걸어가는 거리 이상인 길
+     * (히로시마역 → 걸어서 이나리마치 → 히로시마역 → 걸어서 슛케이엔). 조금이라도 덜 걷게 해 주는 길은 남긴다
      */
-    static final double POINTLESS_WALK_SHARE = 0.8;
+    static final double POINTLESS_WALK_SHARE = 1.0;   // 12-02: 0.8 → 1.0 (걷기가 힘든 사람에게 시텐노지 → 덴노지 한 정거장 길이 사라졌다)
 
     static boolean pointless(TransitGraph g, int[] start, int[] end, double directMeters) {
         if (start[1] + end[2] >= directMeters * POINTLESS_WALK_SHARE) return true;

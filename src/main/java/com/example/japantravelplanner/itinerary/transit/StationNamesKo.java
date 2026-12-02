@@ -27,6 +27,8 @@ final class StationNamesKo {
             Map.entry("我孫子道", "아비코미치"), Map.entry("渡辺橋", "와타나베바시"),
             Map.entry("中腹", "주후쿠"), Map.entry("山頂", "산초"), Map.entry("発寒", "핫사무"), Map.entry("苗穂", "나에보"),
             Map.entry("明治神宮前", "메이지진구마에"), Map.entry("霞ヶ関", "가스미가세키"),
+            // 영어 이름이 틀린 역 (OSM "Shitannoji-mae" → 로마자 변환이 "시탄노지")
+            Map.entry("四天王寺前夕陽ヶ丘", "시텐노지마에유히가오카"),
             // 버스 정류장
             Map.entry("ポーラ美術館", "폴라미술관"), Map.entry("ザ・プリンス 箱根", "더프린스하코네"),
             Map.entry("大仏前", "다이부쓰마에"), Map.entry("鎌倉八幡宮前", "가마쿠라하치만구마에"),

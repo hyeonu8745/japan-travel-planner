@@ -75,6 +75,7 @@ class TransitNamesTest {
         assertThat(StationNamesKo.of("伏見稲荷")).isEqualTo("후시미이나리");
         assertThat(StationNamesKo.of("出町柳駅2番線")).isEqualTo("데마치야나기");
         assertThat(StationNamesKo.of("清水五条")).isEqualTo("기요미즈고조");
+        assertThat(StationNamesKo.of("四天王寺前夕陽ヶ丘")).isEqualTo("시텐노지마에유히가오카");   // 영어 이름 오타
         assertThat(StationNamesKo.of("없는역")).isNull();
         assertThat(TransitGraph.display("出町柳駅2番線")).isEqualTo("出町柳");
     }
