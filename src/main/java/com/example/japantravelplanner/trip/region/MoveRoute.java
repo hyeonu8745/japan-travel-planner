@@ -14,10 +14,10 @@ public enum MoveRoute {
     YOKOHAMA_HAKONE(City.YOKOHAMA, new DayTripRoute.Station("요코하마역", 35.4658, 139.6223),
             City.HAKONE, new DayTripRoute.Station("하코네유모토역", 35.2326, 139.1060), 70, 1400,
             "JR 도카이도선 + 하코네 등산철도 (오다와라 환승)", true),
-    // 사용자 캡처가 나라 남쪽(시모이치구치)으로 가는 길이라 다시 확인 (11-29). 한신·긴테쓰 쾌속급행 직통
+    // 12-02 확인 (에키탄, 사용자 캡처): 한신 본선 420 + 긴테쓰 나라선 680 = 1,100엔, 쾌속급행 직통 갈아타기 없음 1시간 18분(+기다림 → 80분)
     KOBE_NARA(City.KOBE, new DayTripRoute.Station("고베산노미야역", 34.6923, 135.1955),
-            City.NARA, new DayTripRoute.Station("긴테쓰나라역", 34.6843, 135.8279), 80, 1110,
-            "한신·긴테쓰 쾌속급행 (직통)", false),
+            City.NARA, new DayTripRoute.Station("긴테쓰나라역", 34.6843, 135.8279), 80, 1100,
+            "한신·긴테쓰 쾌속급행 (직통)", true),
     NAGOYA_KANAZAWA(City.NAGOYA, new DayTripRoute.Station("나고야역", 35.1709, 136.8815),
             City.KANAZAWA, new DayTripRoute.Station("가나자와역", 36.5781, 136.6480), 211, 7680,
             "JR 특급 + 호쿠리쿠 신칸센 (쓰루가 환승)", true),

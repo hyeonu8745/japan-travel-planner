@@ -142,7 +142,8 @@ class AdminTest {
 
         RouteChangeResult preview = store.change(1L, "MOVE", "KOBE_NARA",
                 new RouteChange(75, 1100, null, true, "에키탄 확인", false, false));
-        assertThat(preview.before().verified()).isFalse();
+        assertThat(preview.before().verified()).isTrue();   // 12-02 코드 값도 확인됨 (1,100엔)
+        assertThat(preview.before().fareYen()).isEqualTo(1100);
         assertThat(preview.after().verified()).isTrue();
         assertThat(preview.after().minutes()).isEqualTo(75);
         assertThat(preview.after().label()).isEqualTo(preview.before().label());
