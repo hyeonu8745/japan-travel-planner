@@ -54,6 +54,8 @@ public final class DayCopies {
         ItineraryDay copy = ItineraryDay.create(day.getDayNumber(), day.getDate(), day.getZone(),
                 day.getWindowStart(), day.getWindowEnd(), description, dropped, warnings);
         copy.rename(day.getTitle());   // 사용자가 정한 제목은 고쳐도 그대로 (11-30)
+        copy.chooseTransfer(true, day.getGoTransitChoice());   // 당일치기 숙소 ↔ 역 경로도 (12-02)
+        copy.chooseTransfer(false, day.getBackTransitChoice());
         return copy;
     }
 

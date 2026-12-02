@@ -96,11 +96,28 @@ public record ItineraryResponseDto(
      * @param mapsUrl  route 와 같은 구간의 Google 지도 길찾기 링크 (당일치기 단계만, 없으면 null)
      */
     public record TransferDto(LocalTime time, String kind, String label, String position,
-                              TransitPlan route, String mapsUrl) {
+                              TransitPlan route, String mapsUrl, List<RouteOptionDto> routeOptions, String routeKey,
+                              TrainLegDto train) {
         /** 경로 없이 (공항 이동 등) */
         public TransferDto(LocalTime time, String kind, String label, String position) {
-            this(time, kind, label, position, null, null);
+            this(time, kind, label, position, null, null, List.of(), null, null);
         }
+
+        /** 경로 하나만 (고를 것 없이) */
+        public TransferDto(LocalTime time, String kind, String label, String position, TransitPlan route, String mapsUrl) {
+            this(time, kind, label, position, route, mapsUrl, List.of(), route == null ? null : route.key(), null);
+        }
+    }
+
+    /**
+     * 당일치기 도시 사이 열차 구간 (12-02). transfers 의 DAY_TRIP_GO·BACK 에 붙는다.
+     * 화면 순서: route(숙소 ↔ 숙소 도시 역, 시내 경로) → train(역 ↔ 역) → 그 도시. route 는 숙소 쪽 구간만이라 따로 보여 준다
+     *
+     * @param from    타는 역 (DAY_TRIP_GO = 숙소 도시 역, BACK = 당일치기 도시 역), to 내리는 역
+     * @param label   타는 열차 (예: JR 신쾌속), minutes 편도 분, fareYen 편도 1인 운임
+     * @param mapsUrl 두 역 사이 Google 지도 대중교통 길찾기
+     */
+    public record TrainLegDto(String from, String to, String label, int minutes, int fareYen, String mapsUrl) {
     }
 
     /**
@@ -381,9 +398,22 @@ public record ItineraryResponseDto(
             boolean go = st.kind().equals("DAY_TRIP_GO");
             double fromLat = go ? hotel.getY() : station.lat(), fromLng = go ? hotel.getX() : station.lng();
             double toLat = go ? station.lat() : hotel.getY(), toLng = go ? station.lng() : hotel.getX();
-            TransitPlan route = (transit == null ? TransitLookup.NONE : transit).plan(fromLat, fromLng, toLat, toLng).orElse(null);
+            // 고를 수 있는 경로 (맨 앞이 추천). 사용자가 고른 것이 아직 후보에 있으면 그것 (12-02, 항목 구간과 같은 방식)
+            List<RouteOptionDto> options = (transit == null ? TransitLookup.NONE : transit)
+                    .options(fromLat, fromLng, toLat, toLng).stream()
+                    .map(o -> new RouteOptionDto(o.route().key(), o.kind(), o.label(), o.route())).toList();
+            String chosen = go ? day.getGoTransitChoice() : day.getBackTransitChoice();
+            TransitPlan route = options.stream().filter(o -> o.key().equals(chosen)).findFirst()
+                    .or(() -> options.stream().findFirst()).map(RouteOptionDto::route).orElse(null);
+            var other = dayTrip.get().stationOf(dayTrip.get().other(
+                    com.example.japantravelplanner.itinerary.planner.DayTrips.baseOn(trip, day.getDate())));
+            var trainFrom = go ? station : other;
+            var trainTo = go ? other : station;
+            TrainLegDto train = new TrainLegDto(trainFrom.name(), trainTo.name(), dayTrip.get().label(),
+                    dayTrip.get().minutes(), dayTrip.get().fareYen(),
+                    mapsUrl(trainFrom.lat(), trainFrom.lng(), trainTo.lat(), trainTo.lng(), LegMode.TRANSIT));
             return new TransferDto(st.time(), st.kind(), st.label(), st.position(), route,
-                    mapsUrl(fromLat, fromLng, toLat, toLng, LegMode.TRANSIT));
+                    mapsUrl(fromLat, fromLng, toLat, toLng, LegMode.TRANSIT), options, route == null ? null : route.key(), train);
         }).toList();
     }
 

@@ -388,6 +388,35 @@ public class ItineraryStopEditService {
         });
     }
 
+    /**
+     * 당일치기 날 숙소 ↔ 출발역 구간 경로 고르기 (12-02). kind = DAY_TRIP_GO(숙소 → 역) · DAY_TRIP_BACK(역 → 숙소).
+     * 항목 구간 고르기처럼 지금 버전에 바로 저장한다 (새 버전 아님). key 가 비면 추천으로
+     */
+    public ItineraryResponseDto chooseTransfer(Long userId, Long tripId, int dayNumber, String kind, String key) {
+        boolean go;
+        if ("DAY_TRIP_GO".equals(kind)) go = true;
+        else if ("DAY_TRIP_BACK".equals(kind)) go = false;
+        else throw new BadRequestException("경로를 고를 수 있는 이동이 아니에요. (DAY_TRIP_GO · DAY_TRIP_BACK)");
+        return versions.locked(tripId, () -> {
+            TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            String choice = key == null || key.isBlank() ? null : key.trim();
+            day.chooseTransfer(go, choice);
+            ItineraryResponseDto response = versions.toResponse(latest);
+            boolean known = response.days().stream().filter(d -> d.dayNumber() == dayNumber)
+                    .flatMap(d -> d.transfers().stream()).filter(t -> kind.equals(t.kind()))
+                    .anyMatch(t -> choice == null || t.routeOptions().stream().anyMatch(o -> o.key().equals(choice)));
+            if (!known) {
+                // 트랜잭션이 되돌려 저장하지 않는다
+                throw new BadRequestException(choice == null ? "이 날에는 당일치기 이동이 없어요."
+                        : "고를 수 있는 경로가 아니에요. 일정을 새로 불러온 뒤 다시 골라 주세요.");
+            }
+            log.info("[Itinerary] 당일치기 경로 고르기 tripId={} DAY{} {} {}", tripId, dayNumber, kind, choice == null ? "추천으로" : choice);
+            return response;
+        });
+    }
+
     /** 응답의 그 항목 이동에 이 경로 후보가 있는지 */
     static boolean hasOption(ItineraryResponseDto response, Long stopId, String key) {
         return response.days().stream().flatMap(d -> d.stops().stream())
@@ -805,7 +834,11 @@ public class ItineraryStopEditService {
         ItineraryDay copy = frame == null ? DayCopies.emptyCopy(day, null, dropped, warnings)
                 : ItineraryDay.create(day.getDayNumber(), day.getDate(), frame.zone(), frame.window().start(),
                 frame.window().end(), null, dropped, warnings);
-        if (frame != null) copy.rename(day.getTitle());
+        if (frame != null) {
+            copy.rename(day.getTitle());
+            copy.chooseTransfer(true, day.getGoTransitChoice());
+            copy.chooseTransfer(false, day.getBackTransitChoice());
+        }
         for (int i = 0; i < slots.size(); i++) {
             Slot slot = slots.get(i);
             ItineraryStop source = slot.source();

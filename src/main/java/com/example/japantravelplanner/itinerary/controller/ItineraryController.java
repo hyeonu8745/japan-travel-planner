@@ -14,6 +14,7 @@ import com.example.japantravelplanner.itinerary.dto.ReorderStopsRequestDto;
 import com.example.japantravelplanner.itinerary.dto.ReplaceStopRequestDto;
 import com.example.japantravelplanner.itinerary.dto.StopCandidatesResponseDto;
 import com.example.japantravelplanner.itinerary.dto.TransitChoiceRequestDto;
+import com.example.japantravelplanner.itinerary.dto.TransferChoiceRequestDto;
 import com.example.japantravelplanner.itinerary.naming.KoreanNameService;
 import com.example.japantravelplanner.itinerary.service.ItineraryAttractionEditService;
 import com.example.japantravelplanner.itinerary.service.ItineraryEditService;
@@ -146,6 +147,15 @@ public class ItineraryController {
                                               @PathVariable Long stopId,
                                               @Valid @RequestBody TransitChoiceRequestDto request) {
         return koreanNames.fill(stopEditService.chooseTransit(userId, tripId, stopId, request.key()));
+    }
+
+    /** 당일치기 날 숙소 ↔ 출발역 구간 경로 고르기 (12-02). kind = DAY_TRIP_GO · DAY_TRIP_BACK, key 는 transfers[].routeOptions[].key (비우면 추천) */
+    @PutMapping("/days/{dayNumber}/transit-route")
+    public ItineraryResponseDto chooseTransfer(@AuthenticationPrincipal Long userId,
+                                               @PathVariable Long tripId,
+                                               @PathVariable int dayNumber,
+                                               @Valid @RequestBody TransferChoiceRequestDto request) {
+        return koreanNames.fill(stopEditService.chooseTransfer(userId, tripId, dayNumber, request.kind(), request.key()));
     }
 
     /**

@@ -499,6 +499,17 @@ class ItineraryStopEditServiceTest {
     }
 
     @Test
+    void 당일치기_경로_고르기는_갈_때_올_때만_받고_당일치기가_아닌_날은_400() throws Exception {
+        assertThatThrownBy(() -> service.chooseTransfer(USER_ID, TRIP_ID, 1, "AIRPORT_TO_HOTEL", null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("DAY_TRIP_GO");
+        assertThatThrownBy(() -> service.chooseTransfer(USER_ID, TRIP_ID, 1, "DAY_TRIP_GO", null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("당일치기 이동이 없어요");
+        assertThatThrownBy(() -> service.chooseTransfer(USER_ID, TRIP_ID, 1, "DAY_TRIP_GO", "A:x>y"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("고를 수 있는 경로가 아니에요");
+        verify(itineraryRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void 후보에_없는_경로나_걸어가는_구간은_고를_수_없다() throws Exception {
         useTransitDay();
         assertThatThrownBy(() -> service.chooseTransit(USER_ID, TRIP_ID, 1L, "없는 노선:A>B"))

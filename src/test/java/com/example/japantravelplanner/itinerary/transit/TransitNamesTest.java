@@ -1,0 +1,149 @@
+package com.example.japantravelplanner.itinerary.transit;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** 경로 안내의 역·노선 이름 맞추기 (12-02: "難波", "1号線(御堂筋線)"처럼 일본어·다른 모양이 섞여 나왔다) */
+class TransitNamesTest {
+
+    @Test
+    void 로마자_역_이름을_한글로() {
+        assertThat(RomajiHangul.of("Ebisucho")).isEqualTo("에비스초");
+        assertThat(RomajiHangul.of("Ebisu-cho")).isEqualTo("에비스초");
+        assertThat(RomajiHangul.of("Nippombashi")).isEqualTo("닛폰바시");
+        assertThat(RomajiHangul.of("Kyōto")).isEqualTo("교토");
+        assertThat(RomajiHangul.of("Shin-Ōsaka")).isEqualTo("신오사카");
+        assertThat(RomajiHangul.of("Namba")).isEqualTo("난바");
+        assertThat(RomajiHangul.of("Tottori")).isEqualTo("돗토리");
+        assertThat(RomajiHangul.of("Shijō")).isEqualTo("시조");
+        assertThat(RomajiHangul.of("Ukyo 2-chome")).isEqualTo("우쿄2초메");
+        assertThat(RomajiHangul.of("Shokubutsuen Kitamon-mae (Botanical Gardens)")).isEqualTo("쇼쿠부쓰엔키타몬마에");
+        assertThat(RomajiHangul.of("Tsuruhashi Station")).isEqualTo("쓰루하시");
+    }
+
+    @Test
+    void 일본어로_읽을_수_없는_영어_이름은_한글로_만들지_않는다() {
+        assertThat(RomajiHangul.of("New Chitose Airport")).isNull();
+        assertThat(RomajiHangul.of("Universal City")).isNull();
+        assertThat(RomajiHangul.of(null)).isNull();
+        assertThat(RomajiHangul.of(" ")).isNull();
+    }
+
+    @Test
+    void 국토수치정보_노선_이름을_OSM_노선과_같은_모양으로() {
+        assertThat(TransitGraph.mlitLineName("m1", "1号線(御堂筋線)", "大阪市高速電気軌道")).isEqualTo("Osaka Metro御堂筋線");
+        assertThat(TransitGraph.mlitLineName("m2", "9号線千代田線", "東京地下鉄")).isEqualTo("東京メトロ千代田線");
+        assertThat(TransitGraph.mlitLineName("m3", "高山線", "東海旅客鉄道")).isEqualTo("JR高山線");
+        assertThat(TransitGraph.mlitLineName("m4", "京阪本線", "京阪電気鉄道")).isEqualTo("京阪本線");   // 이미 붙어 있으면 그대로
+        assertThat(TransitGraph.mlitLineName("m5", "名古屋線", "近畿日本鉄道")).isEqualTo("近鉄名古屋線");
+        assertThat(TransitGraph.mlitLineName("m6", "宇品線 (広島港（宇品）~紙屋町西)", "広島電鉄")).isEqualTo("宇品線");
+        // OSM 노선(id 가 숫자)은 건드리지 않는다: 広島電鉄2号線 은 원래 이름
+        assertThat(TransitGraph.mlitLineName("1390151", "広島電鉄2号線", "広島電鉄")).isEqualTo("広島電鉄2号線");
+    }
+
+    @Test
+    void 버스_노선_이름을_번호_중심으로_맞춘다() {
+        assertThat(TransitGraph.busLineName("四条山科醍醐線312", "312")).isEqualTo("312번 버스 · 四条山科醍醐線");
+        assertThat(TransitGraph.busLineName("Bus 29", "29")).isEqualTo("29번 버스");
+        assertThat(TransitGraph.busLineName("バスN65", "N65")).isEqualTo("N65번 버스");
+        assertThat(TransitGraph.busLineName("25", "25")).isEqualTo("25번 버스");
+        assertThat(TransitGraph.busLineName("66：JR向日町・阪急東向日～勝山町～善峯寺", "66")).isEqualTo("66번 버스");
+        assertThat(TransitGraph.busLineName("大原線", "17")).isEqualTo("17번 버스 · 大原線");
+        assertThat(TransitGraph.busLineName("箱根町線", "H")).isEqualTo("箱根町線 H");
+        assertThat(TransitGraph.busLineName("空港連絡バス", null)).isEqualTo("空港連絡バス");
+        assertThat(TransitGraph.busLineName("Bus 快速立命館", "快速立命館")).isEqualTo("快速立命館 버스");        assertThat(TransitGraph.busLineName("Bus 202 (反時計回り)", "202")).isEqualTo("202번 버스 · 反時計回り");
+        assertThat(TransitGraph.busLineName("18系統 京都駅前発", "18")).isEqualTo("18번 버스 · 京都駅前発");
+    }
+
+    @Test
+    void 노선_이름_앞뒤의_영어와_번호를_다듬는다() {
+        assertThat(TransitGraph.cleanLineName("Subway 神戸市営地下鉄海岸線")).isEqualTo("神戸市営地下鉄海岸線");
+        assertThat(TransitGraph.cleanLineName("名古屋市営1号線東山線")).isEqualTo("名古屋市営東山線");
+        assertThat(TransitGraph.cleanLineName("広島高速交通広島新交通1号線")).isEqualTo("広島高速交通広島新交通1号線");
+        assertThat(TransitGraph.busLineName(TransitGraph.cleanLineName(
+                "JR奈良駅西口 - 西大寺駅 (JR Nara Station West Entrance to Saidaiji Station)"), "12"))
+                .isEqualTo("12번 버스 · JR奈良駅西口 - 西大寺駅");
+        assertThat(TransitGraph.busLineName("飛騨高山周遊バス まちなみバス（右回り）", "まちなみバス"))
+                .isEqualTo("飛騨高山周遊バス まちなみバス（右回り）");
+    }
+
+    @Test
+    void 이름이_없는_대표_관광지_근처_역은_손으로_적은_이름을_쓴다() {
+        assertThat(StationNamesKo.of("伏見稲荷")).isEqualTo("후시미이나리");
+        assertThat(StationNamesKo.of("出町柳駅2番線")).isEqualTo("데마치야나기");
+        assertThat(StationNamesKo.of("清水五条")).isEqualTo("기요미즈고조");
+        assertThat(StationNamesKo.of("없는역")).isNull();
+        assertThat(TransitGraph.display("出町柳駅2番線")).isEqualTo("出町柳");
+    }
+
+    @Test
+    void 바로_옆_철도역을_두고_멀리_떨어진_역에서_내리는_길은_보여주지_않는다() {
+        // 출발 S → 노선 L1 → F (도착에서 1km). 도착 바로 옆 R 역은 L3 만 서고, L1 → L2 → L3 두 번 갈아타야 간다 (USJ 와 朝潮橋)
+        double toLat = 35.000, toLng = 139.100;
+        List<TransitGraph.StopRow> stops = new java.util.ArrayList<>(List.of(
+                new TransitGraph.StopRow("s", "S", null, null, 35.000, 139.000),
+                new TransitGraph.StopRow("f", "F", null, null, 35.009, 139.100),          // 도착에서 약 1km
+                new TransitGraph.StopRow("x", "X", null, null, 35.050, 139.000),
+                new TransitGraph.StopRow("y", "Y", null, null, 35.050, 139.150),
+                new TransitGraph.StopRow("r", "R", null, null, 35.0025, 139.100)));      // 도착에서 약 280m
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("l1", "subway", null, "L1", "市", null, List.of("s", "x", "f")),
+                new TransitGraph.RouteRow("l2", "subway", null, "L2", "市", null, List.of("x", "y")),
+                new TransitGraph.RouteRow("l3", "train", null, "L3", "市", null, List.of("y", "r")));
+        TransitGuide guide = new TransitGuide(new TransitGraph(stops, routes));
+
+        assertThat(guide.plan(35.000, 139.000, toLat, toLng)).isEmpty();
+
+        // 옆 역이 없으면 1km 걸어도 경로를 보여 준다 (넓게 찾기 그대로)
+        stops.removeIf(st -> st.id().equals("r"));
+        TransitGuide noRail = new TransitGuide(new TransitGraph(stops, routes.subList(0, 2)));
+        assertThat(noRail.plan(35.000, 139.000, toLat, toLng)).hasValueSatisfying(p -> assertThat(p.toStation()).isEqualTo("F"));
+    }
+
+    @Test
+    void 기요미즈데라는_정문_쪽으로_길을_찾는다() {
+        // 본당 좌표로 찾으면 남쪽 뒷길 정류장(池田町)이 나왔다 → 니오몬, 五条坂·清水道 쪽
+        double[] gate = Entrances.of("清水寺").orElseThrow();
+        assertThat(gate[0]).isGreaterThan(34.9944);   // 본당보다 북쪽
+        assertThat(gate[1]).isLessThan(135.7845);     // 본당보다 서쪽(언덕 아래)
+    }
+
+    @Test
+    void 한국어_이름이_없는_역은_같은_이름_역_로마자_가까운_같은_역에서_채운다() {
+        List<TransitGraph.StopRow> stops = List.of(
+                // 같은 이름 역 둘(2km 떨어짐, 하나만 한국어 이름) — 500m 밖이라 따로 묶인다
+                new TransitGraph.StopRow("a1", "日本橋", "Nippombashi", "닛폰바시", 34.6660, 135.5060),
+                new TransitGraph.StopRow("a2", "日本橋", null, null, 34.6840, 135.5060),
+                // 로마자만
+                new TransitGraph.StopRow("b", "恵美須町", "Ebisucho", null, 34.6560, 135.5060),
+                // 국토수치정보 역: 한자 이름만, 80m 옆에 OSM 역
+                new TransitGraph.StopRow("m1", "難波", null, null, 34.6668, 135.5005),
+                new TransitGraph.StopRow("c", "なんば", "Namba", "난바", 34.6673, 135.4997),
+                // 아무것도 없는 역은 그대로
+                new TransitGraph.StopRow("z", "大場", null, null, 35.5000, 139.5000),
+                new TransitGraph.StopRow("z2", "遠く", null, null, 35.5100, 139.5100));
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("r1", "subway", null, "堺筋線", "市", null, List.of("a1", "a2", "b")),
+                new TransitGraph.RouteRow("m9", "subway", null, "1号線(御堂筋線)", "大阪市高速電気軌道", null, List.of("m1", "c")),
+                new TransitGraph.RouteRow("r3", "train", null, "線", "市", null, List.of("z", "z2")));
+
+        TransitGraph g = new TransitGraph(stops, routes);
+
+        assertThat(ko(g, "日本橋", 34.6840)).isEqualTo("닛폰바시");
+        assertThat(ko(g, "恵美須町", 34.6560)).isEqualTo("에비스초");
+        assertThat(ko(g, "難波", 34.6668)).isEqualTo("난바");
+        assertThat(ko(g, "大場", 35.5)).isNull();
+        assertThat(g.line(1).name()).isEqualTo("Osaka Metro御堂筋線");
+    }
+
+    private static String ko(TransitGraph g, String name, double lat) {
+        for (int i = 0; i < g.stationCount(); i++) {
+            var st = g.station(i);
+            if (st.name().equals(name) && Math.abs(st.lat() - lat) < 0.0001) return st.nameKo();
+        }
+        throw new AssertionError(name + " 없음");
+    }
+}

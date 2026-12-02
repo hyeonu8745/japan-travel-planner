@@ -89,10 +89,120 @@ public final class TransitGraph {
             if (seq.size() < 2) continue;
             int lineIndex = lines.size();
             int[] arr = seq.stream().mapToInt(Integer::intValue).toArray();
-            lines.add(new Line(r.id(), r.mode(), joined(r.ref()), lineName(r.line(), r.operator()), joined(r.operator()),
-                    colour(r.colour()), arr));
+            String name = cleanLineName(lineName(mlitLineName(r.id(), r.line(), r.operator()), r.operator()));
+            if ("bus".equals(r.mode())) name = busLineName(name, r.ref());
+            lines.add(new Line(r.id(), r.mode(), joined(r.ref()), name, joined(r.operator()), colour(r.colour()), arr));
             for (int pos = 0; pos < arr.length; pos++) stopsAt.get(arr[pos]).add(new Stop(lineIndex, pos));
         }
+        fillKoreanNames(byName);
+    }
+
+    /** 한국어 이름을 빌려 올 같은 이름 역의 거리 */
+    static final double SAME_NAME_METERS = 3000;
+    /** 국토수치정보 역(한자 이름만)이 OSM 의 같은 역을 찾는 거리 (難波 ↔ なんば) */
+    static final double SAME_PLACE_METERS = 200;
+
+    /**
+     * 한국어 이름이 없는 역 채우기 (12-02, 경로 안내에 "難波"처럼 일본어만 나오던 것).
+     * ① 3km 안의 같은 이름 역의 한국어 이름 ①-2 손으로 적은 이름(StationNamesKo) ② 영어(로마자) 이름을 한글로 ("Ebisu-cho" → "에비스초")
+     * ③ 이름이 한자뿐인 철도역은 200m 안의 한국어 이름 있는 철도역 (국토수치정보 難波 = OSM なんば)
+     */
+    private void fillKoreanNames(Map<String, List<Integer>> byName) {
+        boolean[] rail = new boolean[stations.size()];
+        for (Line line : lines) {
+            if ("bus".equals(line.mode())) continue;
+            for (int st : line.stations()) rail[st] = true;
+        }
+        List<Station> before = List.copyOf(stations);
+        for (Station st : before) {
+            if (st.nameKo() != null) continue;
+            String ko = null;
+            for (int idx : byName.getOrDefault(key(st.name()), List.of())) {
+                Station other = before.get(idx);
+                if (other.nameKo() != null
+                        && GeoUtils.distanceMeters(st.lat(), st.lng(), other.lat(), other.lng()) <= SAME_NAME_METERS) {
+                    ko = other.nameKo();
+                    break;
+                }
+            }
+            if (ko == null) ko = StationNamesKo.of(st.name());   // 손으로 적은 역·정류장 (대표 관광지 근처)
+            if (ko == null) ko = RomajiHangul.of(st.nameEn());
+            if (ko == null && rail[st.index()] && st.nameEn() == null) {
+                double best = SAME_PLACE_METERS;
+                for (int[] near : near(st.lat(), st.lng(), SAME_PLACE_METERS, 10)) {
+                    Station other = before.get(near[0]);
+                    if (other.index() != st.index() && other.nameKo() != null && rail[other.index()] && near[1] <= best) {
+                        ko = other.nameKo();
+                        best = near[1];
+                    }
+                }
+            }
+            if (ko != null) {
+                stations.set(st.index(), new Station(st.index(), st.name(), st.nameEn(), ko, st.lat(), st.lng()));
+            }
+        }
+    }
+
+    /**
+     * 모든 노선 이름 다듬기 (12-02 전 도시 점검): 앞의 영어 "Subway "·"Train ", 끝의 영어 괄호 설명 "(JR Nara Station … )",
+     * 노선 이름 앞의 번호 "名古屋市営1号線東山線" → "名古屋市営東山線" (広島新交通1号線처럼 번호가 이름인 것은 그대로)
+     */
+    static String cleanLineName(String line) {
+        if (line == null) return null;
+        String n = line.strip().replaceFirst("^(Subway|Train|Tram|Monorail)\\s+", "");
+        n = n.replaceAll("\\s*\\([\\x20-\\x7E]+\\)$", "");
+        n = n.replaceAll("\\d+号線(?=\\p{IsHan}+線)", "");
+        return n.isEmpty() ? line.strip() : n.strip();
+    }
+
+    private static final Pattern BUS_PREFIX = Pattern.compile("^(Bus|バス)\\s*", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 버스 노선 이름을 한 모양으로 (12-02: "四条山科醍醐線312", "Bus 29", "バスN65", "66：JR向日町…"처럼 제각각).
+     * 번호에 숫자가 있으면 "312번 버스 · 四条山科醍醐線"(이름이 번호뿐이면 "29번 버스"), 글자 번호(H·特急)는 "箱根町線 H",
+     * 번호가 없으면 그대로
+     */
+    static String busLineName(String line, String ref) {
+        if (line == null) return null;
+        String r = ref == null ? "" : ref.split(";")[0].strip();
+        String rest = BUS_PREFIX.matcher(line.strip()).replaceFirst("").strip();
+        if (!r.isEmpty()) {
+            if (rest.equals(r) || rest.startsWith(r + "：") || rest.startsWith(r + ":")) rest = "";   // "66：경유지 설명"은 뺀다
+            else if (rest.endsWith(r)) rest = rest.substring(0, rest.length() - r.length()).strip();
+            else if (rest.startsWith(r + "系統")) rest = rest.substring(r.length() + 2).strip();   // "18系統 京都駅前発"
+            else if (rest.startsWith(r + " ")) rest = rest.substring(r.length()).strip();
+            if (rest.matches("^[(（].*[)）]$")) rest = rest.substring(1, rest.length() - 1).strip();   // "202 (反時計回り)"
+        }
+        if (r.isEmpty()) return rest.isEmpty() ? line.strip() : rest;
+        if (r.chars().anyMatch(Character::isDigit)) return rest.isEmpty() ? r + "번 버스" : r + "번 버스 · " + rest;
+        if (rest.isEmpty()) return r + " 버스";
+        return rest.contains(r) ? rest : rest + " " + r;   // "まちなみバス（右回り） まちなみバス" 겹침 빼기
+    }
+
+    /** 국토수치정보 노선의 회사 → OSM 노선 이름 앞에 붙는 짧은 이름 */
+    private static final Map<String, String> MLIT_BRAND = Map.ofEntries(
+            Map.entry("大阪市高速電気軌道", "Osaka Metro"), Map.entry("東京地下鉄", "東京メトロ"),
+            Map.entry("東日本旅客鉄道", "JR"), Map.entry("西日本旅客鉄道", "JR"), Map.entry("東海旅客鉄道", "JR"),
+            Map.entry("九州旅客鉄道", "JR"), Map.entry("北海道旅客鉄道", "JR"), Map.entry("四国旅客鉄道", "JR"));
+    private static final Pattern MLIT_NUMBERED = Pattern.compile("^\\d+号線[(（](.+)[)）]$");
+    private static final Pattern MLIT_NUMBERED_PLAIN = Pattern.compile("^\\d+号線(.+線)$");
+
+    /**
+     * 국토수치정보로 보충한 노선(id 가 m 으로 시작) 이름을 OSM 노선과 같은 모양으로 (12-02).
+     * "1号線(御堂筋線)" + 大阪市高速電気軌道 → "Osaka Metro御堂筋線", "高山線" + 東海旅客鉄道 → "JR高山線",
+     * "宇品線 (広島港（宇品）~紙屋町西)" → "宇品線". 회사 줄임말(近鉄 등)은 lineName 이 쓰는 표를 같이 쓴다
+     */
+    static String mlitLineName(String id, String line, String operator) {
+        if (id == null || !id.startsWith("m") || line == null) return line;
+        String name = line.strip();
+        java.util.regex.Matcher m = MLIT_NUMBERED.matcher(name);
+        if (m.matches()) name = m.group(1);
+        else if ((m = MLIT_NUMBERED_PLAIN.matcher(name)).matches()) name = m.group(1);
+        name = name.replaceAll("\\s*[(（].*$", "").strip();
+        if (SERVICE_ONLY.matcher(name).matches()) return name;   // 종별뿐이면 lineName 이 회사 이름을 붙인다
+        String op = operator == null ? null : operator.split(";")[0].strip();
+        String brand = op == null ? null : MLIT_BRAND.getOrDefault(op, SHORT_OPERATOR.get(op));
+        return brand == null || name.startsWith(brand) ? name : brand + name;
     }
 
     /** 이름이 열차 종별뿐인 노선 ("快速急行", "各駅停車") */
@@ -210,6 +320,7 @@ public final class TransitGraph {
     /** 화면 이름: 괄호 뒤 영어 등을 뗀 이름 */
     static String display(String name) {
         String n = BRACKETS.matcher(name == null ? "" : name).replaceAll("").strip();
+        n = n.replaceAll("駅\\d+番(線|のりば)$", "").strip();   // "出町柳駅2番線" → "出町柳" (12-02)
         return n.isEmpty() ? name : n;
     }
 

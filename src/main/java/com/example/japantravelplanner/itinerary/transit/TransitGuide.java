@@ -196,7 +196,30 @@ public class TransitGuide {
         Optional<Found> near = search(g, fromLat, fromLng, toLat, toLng, WALK_RADIUS, pref, Double.MAX_VALUE);
         if (near.isPresent()) return near;
         return search(g, fromLat, fromLng, toLat, toLng, WIDE_WALK_RADIUS, pref, walkAll)
-                .filter(f -> f.chosen().cost < walkAll);
+                .filter(f -> f.chosen().cost < walkAll)
+                .filter(f -> !missesCloseRail(g, f.chosen(), fromLat, fromLng, toLat, toLng));
+    }
+
+    /** 바로 옆(400m)에 철도역이 있다고 보는 거리 */
+    static final double CLOSE_RAIL_METERS = 400;
+
+    /**
+     * 넓게 찾은 길이 바로 옆 철도역을 두고 멀리서 타거나 내리는지 (12-02 전 도시 점검).
+     * 갈아타기 한 번으로는 그 역에 못 가서 800m 넘게 떨어진 다른 역이 뽑힌 경우다 — 예: USJ 를 유니버설시티역(265m) 대신
+     * 강 건너 朝潮橋(1.3km)에서 내림. 걸을 수 없는 길일 수 있어 경로를 보여 주지 않는다 (길찾기 링크만)
+     */
+    static boolean missesCloseRail(TransitGraph g, Candidate c, double fromLat, double fromLng, double toLat, double toLng) {
+        return (c.start()[1] > WALK_RADIUS && railWithin(g, fromLat, fromLng, CLOSE_RAIL_METERS))
+                || (c.end()[2] > WALK_RADIUS && railWithin(g, toLat, toLng, CLOSE_RAIL_METERS));
+    }
+
+    private static boolean railWithin(TransitGraph g, double lat, double lng, double meters) {
+        for (int[] n : g.near(lat, lng, meters, NEAR_POOL)) {
+            if (g.stopsAt(n[0]).stream().anyMatch(s -> !"bus".equals(g.line(s.line()).mode()) && usable(g.line(s.line())))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Optional<Found> search(TransitGraph g, double fromLat, double fromLng, double toLat, double toLng, double radius,

@@ -76,6 +76,74 @@ class ItineraryResponseTransfersTest {
         assertThat(asked.get(1)[2]).isEqualTo(34.6625);                       // 올 때: 숙소에 도착
         assertThat(asked.get(0)[2]).isEqualTo(asked.get(1)[0]);               // 같은 출발역
         assertThat(steps.get(0).mapsUrl()).contains("origin=34.662500,135.502100").contains("travelmode=transit");
+        // 12-02: 숙소 ↔ 역 경로 다음의 열차 구간도 따로 (화면에 "오사카역 → 교토역 JR 신쾌속"이 빠져 있었다)
+        var go = steps.get(0).train();
+        var back = steps.get(1).train();
+        assertThat(go.from()).isEqualTo(back.to());
+        assertThat(go.to()).isEqualTo(back.from()).contains("교토");
+        assertThat(go.label()).isEqualTo(com.example.japantravelplanner.trip.region.DayTripRoute.OSAKA_KYOTO.label());
+        assertThat(go.minutes()).isEqualTo(com.example.japantravelplanner.trip.region.DayTripRoute.OSAKA_KYOTO.minutes());
+        assertThat(go.fareYen()).isEqualTo(com.example.japantravelplanner.trip.region.DayTripRoute.OSAKA_KYOTO.fareYen());
+        assertThat(go.mapsUrl()).contains("travelmode=transit");
+    }
+
+    private static com.example.japantravelplanner.itinerary.transit.TransitPlan line(String name) {
+        return new com.example.japantravelplanner.itinerary.transit.TransitPlan("なんば", "난바", 200, "梅田", "우메다", 300,
+                List.of(new com.example.japantravelplanner.itinerary.transit.TransitPlan.Segment(
+                        name, "subway", null, null, null, "なんば", "난바", "梅田", "우메다", 4)));
+    }
+
+    @Test
+    void 당일치기_숙소_역_구간도_경로를_고를_수_있고_고른_경로가_보인다() {
+        // 12-02: 항목 구간에만 있던 경로 고르기를 숙소 → 출발역 · 역 → 숙소에도
+        var gf = new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+        Trip osaka = Trip.builder().baseCity(com.example.japantravelplanner.trip.region.City.OSAKA)
+                .region(com.example.japantravelplanner.trip.region.Region.KANSAI)
+                .accommodationLocation(gf.createPoint(new org.locationtech.jts.geom.Coordinate(135.5021, 34.6625))).build();
+        ItineraryDay kyoto = ItineraryDay.create(2, LocalDate.of(2026, 12, 8), TripZone.GION, LocalTime.of(9, 30),
+                LocalTime.of(20, 12), null, List.of(), List.of());
+        var midosuji = line("御堂筋線");
+        var yotsubashi = line("四つ橋線");
+        ItineraryResponseDto.TransitLookup lookup = new ItineraryResponseDto.TransitLookup() {
+            public java.util.Optional<com.example.japantravelplanner.itinerary.transit.TransitPlan> plan(double a, double b, double c, double d) {
+                return java.util.Optional.of(midosuji);
+            }
+
+            public List<com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption> options(double a, double b, double c, double d) {
+                return List.of(new com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption("RECOMMENDED", "추천", midosuji),
+                        new com.example.japantravelplanner.itinerary.transit.TransitGuide.RouteOption("LESS_WALK", "덜 걷는 길", yotsubashi));
+            }
+        };
+
+        List<ItineraryResponseDto.TransferDto> before = ItineraryResponseDto.transfersOf(osaka, kyoto, 4, lookup);
+        assertThat(before).allSatisfy(t -> {
+            assertThat(t.routeOptions()).extracting(ItineraryResponseDto.RouteOptionDto::kind).containsExactly("RECOMMENDED", "LESS_WALK");
+            assertThat(t.routeKey()).isEqualTo(midosuji.key());
+        });
+
+        kyoto.chooseTransfer(true, yotsubashi.key());   // 갈 때만 고름
+        List<ItineraryResponseDto.TransferDto> after = ItineraryResponseDto.transfersOf(osaka, kyoto, 4, lookup);
+        assertThat(after.get(0).route()).isEqualTo(yotsubashi);
+        assertThat(after.get(0).routeKey()).isEqualTo(yotsubashi.key());
+        assertThat(after.get(1).route()).isEqualTo(midosuji);
+
+        kyoto.chooseTransfer(true, "없어진 노선:A>B");   // 데이터가 바뀌어 후보에 없으면 추천
+        assertThat(ItineraryResponseDto.transfersOf(osaka, kyoto, 4, lookup).get(0).route()).isEqualTo(midosuji);
+    }
+
+    @Test
+    void 고친_날을_복사해도_고른_당일치기_경로는_남는다() {
+        ItineraryDay kyoto = ItineraryDay.create(2, LocalDate.of(2026, 12, 8), TripZone.GION, LocalTime.of(9, 30),
+                LocalTime.of(20, 12), null, List.of(), List.of());
+        kyoto.chooseTransfer(true, "A:x>y");
+        kyoto.chooseTransfer(false, "B:y>x");
+
+        ItineraryDay copy = com.example.japantravelplanner.itinerary.service.DayCopies.emptyCopy(kyoto, null, List.of(), List.of());
+
+        assertThat(copy.getGoTransitChoice()).isEqualTo("A:x>y");
+        assertThat(copy.getBackTransitChoice()).isEqualTo("B:y>x");
+        copy.chooseTransfer(true, " ");
+        assertThat(copy.getGoTransitChoice()).isNull();
     }
 
     @Test

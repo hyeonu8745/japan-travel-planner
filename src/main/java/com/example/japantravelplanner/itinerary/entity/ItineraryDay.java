@@ -49,6 +49,13 @@ public class ItineraryDay {
     @Column(length = 40)
     private String title;
 
+    // 당일치기 날 숙소 → 출발역(go) · 역 → 숙소(back) 구간에서 고른 대중교통 경로 키 (12-02). 비면 추천
+    @Column(name = "go_transit_choice", length = 500)
+    private String goTransitChoice;
+
+    @Column(name = "back_transit_choice", length = 500)
+    private String backTransitChoice;
+
     // AI가 쓴 하루 설명. 생성에 실패했거나 규칙을 어겨서 버려졌으면 null
     @Column(length = 1000)
     private String description;
@@ -88,6 +95,13 @@ public class ItineraryDay {
     /** 날 제목 정하기 (null 이면 지역 이름으로 되돌림) */
     public void rename(String title) {
         this.title = title == null || title.isBlank() ? null : title.strip();
+    }
+
+    /** 당일치기 숙소 ↔ 역 구간 경로 고르기 (go = 숙소 → 역). key 가 비면 추천으로 */
+    public void chooseTransfer(boolean go, String key) {
+        String k = key == null || key.isBlank() ? null : key.strip();
+        if (go) goTransitChoice = k;
+        else backTransitChoice = k;
     }
 
     /** 항목을 이 날에 붙인다 */
