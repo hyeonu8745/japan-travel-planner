@@ -126,6 +126,28 @@ class TransitNamesTest {
     }
 
     @Test
+    void 추천이_버스면_조금_먼_역에서_걸어_오르는_전철_길도_고를_수_있다() {
+        // 교토역 → 기요미즈데라: 추천은 버스(정류장 300m), 전철역(기요미즈고조)은 1.2km 떨어져 800m 안에서는 안 찾아졌다
+        double toLat = 35.000, toLng = 135.800;
+        List<TransitGraph.StopRow> stops = List.of(
+                new TransitGraph.StopRow("r0", "R0", null, null, 35.000, 135.700),
+                new TransitGraph.StopRow("b0", "B0", null, null, 35.0005, 135.700),
+                new TransitGraph.StopRow("b1", "B1", null, null, 35.0027, 135.800),     // 도착에서 약 300m
+                new TransitGraph.StopRow("r1", "R1", null, null, 35.000, 135.7868));    // 도착에서 약 1.2km
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("bus", "bus", "100", "100", "市バス", null, List.of("b0", "b1")),
+                new TransitGraph.RouteRow("rail", "train", null, "京阪本線", "京阪", null, List.of("r0", "r1")));
+        TransitGuide guide = new TransitGuide(new TransitGraph(stops, routes));
+
+        var options = guide.options(35.000, 135.700, toLat, toLng, null);
+
+        assertThat(options).extracting(TransitGuide.RouteOption::kind).containsExactly(TransitGuide.RECOMMENDED, TransitGuide.RAIL_ONLY);
+        assertThat(options.get(0).route().toStation()).isEqualTo("B1");
+        assertThat(options.get(1).route().toStation()).isEqualTo("R1");
+        assertThat(options.get(1).label()).isEqualTo("전철만 · 직통");
+    }
+
+    @Test
     void 기요미즈데라는_정문_쪽으로_길을_찾는다() {
         // 본당 좌표로 찾으면 남쪽 뒷길 정류장(池田町)이 나왔다 → 니오몬, 五条坂·清水道 쪽
         double[] gate = Entrances.of("清水寺").orElseThrow();

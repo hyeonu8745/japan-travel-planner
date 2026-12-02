@@ -137,9 +137,11 @@ public class TransitGuide {
                 .filter(c -> c.walkMeters() <= rec.walkMeters() - LESS_WALK_METERS)
                 .min(java.util.Comparator.comparingInt(Candidate::walkMeters).thenComparingDouble(Candidate::cost)));
         boolean recBus = rec.buses() > 0;
-        add.accept(recBus ? RAIL_ONLY : WITH_BUS, pool.stream()
+        Optional<Candidate> other = pool.stream()
                 .filter(c -> recBus ? c.buses() == 0 : c.buses() > 0)
-                .reduce((x, y) -> better(y, x) ? y : x));
+                .reduce((x, y) -> better(y, x) ? y : x);
+        if (recBus && other.isEmpty()) other = railFarther(g, fromLat, fromLng, toLat, toLng, rec, found.get().walkAllMinutes());
+        add.accept(recBus ? RAIL_ONLY : WITH_BUS, other);
         add.accept(FASTER, pool.stream()
                 .filter(c -> c.cost < rec.cost - 3)
                 .min(java.util.Comparator.comparingDouble(Candidate::cost)));
@@ -148,6 +150,20 @@ public class TransitGuide {
             result.add(new RouteOption(kinds.get(i), labelOf(kinds.get(i), picked.get(i)), picked.get(i).toPlan(g)));
         }
         return result;
+    }
+
+    /**
+     * 추천이 버스인데 가까운 역(800m)으로는 전철 길이 없을 때, 1.5km 안의 역까지 넓혀 본 전철만 가는 길 (12-02).
+     * 예: 교토역 → 기요미즈데라는 추천이 EX100번 버스지만, 기요미즈고조역(게이한)에서 내려 고조자카·기요미즈자카를
+     * 걸어 오르는 길을 고르는 사람이 많다. 추천보다 30분 넘게 오래 걸리거나 다 걷는 것보다 느리면 보여 주지 않는다
+     */
+    private Optional<Candidate> railFarther(TransitGraph g, double fromLat, double fromLng, double toLat, double toLng,
+                                            Candidate rec, double walkAllMinutes) {
+        return search(g, fromLat, fromLng, toLat, toLng, WIDE_WALK_RADIUS, TransitPreference.RAIL, walkAllMinutes)
+                .flatMap(f -> f.byLines().values().stream()
+                        .filter(c -> c.buses() == 0)
+                        .filter(c -> c.cost <= rec.cost + SLOW_DIRECT_MINUTES && c.cost < walkAllMinutes)
+                        .reduce((x, y) -> better(y, x) ? y : x));
     }
 
     /** 두 데이터(OSM·국토수치정보)에 같은 노선이 따로 있어 역만 조금 다른 같은 길은 하나로 본다 */
