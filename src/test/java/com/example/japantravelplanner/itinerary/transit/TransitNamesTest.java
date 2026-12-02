@@ -147,6 +147,51 @@ class TransitNamesTest {
         assertThat(options.get(1).label()).isEqualTo("전철만 · 직통");
     }
 
+    private static TransitGraph.StopRow st(String id, double lat, double lng) {
+        return new TransitGraph.StopRow(id, id, null, null, lat, lng);
+    }
+
+    @Test
+    void 순환선은_끊긴_자리를_넘어_짧은_쪽으로_간다() {
+        // 순환선 A-B-C-D-E-F-A (데이터 첫 역 = 끝 역). B → F 는 A 를 넘으면 2정거장, 거꾸로 가면 4정거장 (도쿄 → 시부야)
+        List<TransitGraph.StopRow> stops = List.of(st("A", 35.00, 139.00), st("B", 35.00, 139.03), st("C", 35.03, 139.06),
+                st("D", 35.06, 139.03), st("E", 35.06, 138.97), st("F", 35.03, 138.94));
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("loop", "train", null, "環状線", "JR", null, List.of("A", "B", "C", "D", "E", "F", "A")));
+        TransitGuide guide = new TransitGuide(new TransitGraph(stops, routes));
+
+        var seg = guide.plan(35.00, 139.03, 35.03, 138.94).orElseThrow().segments().get(0);
+
+        assertThat(seg.stops()).isEqualTo(2);
+        assertThat(seg.path()).extracting(TransitPlan.Point::name).containsExactly("B", "A", "F");
+    }
+
+    @Test
+    void 탄_역으로_돌아오거나_걷는_게_대부분인_길은_보여주지_않는다() {
+        // S → T → S 로 갔다 오는 노선만 있으면 경로 없음 (긴테쓰나라 → 신오미야 → 긴테쓰나라)
+        List<TransitGraph.StopRow> stops = List.of(st("S", 35.000, 139.000), st("T", 35.000, 139.010), st("S2", 35.0005, 139.0003));
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("a", "train", null, "A線", "X", null, List.of("S", "T")),
+                new TransitGraph.RouteRow("b", "train", null, "B線", "X", null, List.of("T", "S2")));
+        TransitGuide guide = new TransitGuide(new TransitGraph(stops, routes));
+
+        assertThat(guide.plan(35.000, 139.000, 35.009, 139.000)).isEmpty();
+        assertThat(TransitGuide.pointless(new TransitGraph(stops, routes), new int[]{0, 600}, new int[]{0, 1, 500}, 1000)).isTrue();
+    }
+
+    @Test
+    void 십오분_넘게_빠르면_조금_더_걸어도_빠른_길() {
+        // 둘 다 직통: 버스는 정류장 바로 앞(걷기 짧음)이지만 오래 걸리고, 전철은 300m 더 걷지만 훨씬 빠르다 (교토역 → 아라시야마)
+        int[] near = {0, 100};
+        TransitGuide.Candidate bus = new TransitGuide.Candidate(45, near, new int[]{0, 1, 300}, null, null, null, 1, 1);
+        TransitGuide.Candidate rail = new TransitGuide.Candidate(25, near, new int[]{0, 1, 600}, null, null, null, 0, 1);
+        TransitGuide.Candidate railFarWalk = new TransitGuide.Candidate(25, near, new int[]{0, 1, 900}, null, null, null, 0, 1);
+
+        assertThat(TransitGuide.better(rail, bus)).isTrue();
+        assertThat(TransitGuide.better(bus, rail)).isFalse();
+        assertThat(TransitGuide.better(railFarWalk, bus)).isFalse();   // 600m 더 걸으면 걷기 우선 그대로
+    }
+
     @Test
     void 기요미즈데라는_정문_쪽으로_길을_찾는다() {
         // 본당 좌표로 찾으면 남쪽 뒷길 정류장(池田町)이 나왔다 → 니오몬, 五条坂·清水道 쪽

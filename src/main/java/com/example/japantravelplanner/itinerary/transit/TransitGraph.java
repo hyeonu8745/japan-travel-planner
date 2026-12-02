@@ -89,6 +89,14 @@ public final class TransitGraph {
             if (seq.size() < 2) continue;
             int lineIndex = lines.size();
             int[] arr = seq.stream().mapToInt(Integer::intValue).toArray();
+            // 순환선(처음 역 = 마지막 역)은 한 바퀴를 이어 붙인다 (12-02): 도쿄 → 시부야가 끊긴 자리를 못 넘어 야마노테선 19정거장으로 돌았다.
+            // 두 바퀴 길이 중 짧은 쪽이 골라진다
+            if (arr.length > 3 && arr[0] == arr[arr.length - 1]) {
+                int[] twice = new int[arr.length * 2 - 1];
+                System.arraycopy(arr, 0, twice, 0, arr.length);
+                System.arraycopy(arr, 1, twice, arr.length, arr.length - 1);
+                arr = twice;
+            }
             String name = cleanLineName(lineName(mlitLineName(r.id(), r.line(), r.operator()), r.operator()));
             if ("bus".equals(r.mode())) name = busLineName(name, r.ref());
             lines.add(new Line(r.id(), r.mode(), joined(r.ref()), name, joined(r.operator()), colour(r.colour()), arr));

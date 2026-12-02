@@ -39,8 +39,8 @@ public class TransitGuide {
     /** 800m 안에서 못 찾으면 한 번 더 넓혀 본다 (역에서 먼 전망대·공원). 그래도 다 걷는 것보다 빠를 때만 */
     static final double WIDE_WALK_RADIUS = 1500;
     static final int NEAR_LIMIT = 6;
-    static final int NEAR_POOL = 60;
-    static final int EXTRA_RAIL = 2;
+    static final int NEAR_POOL = 150;   // 12-02: 60 → 150 (아라시야마처럼 정류장이 촘촘하면 700m 의 JR 역이 60곳 안에 안 들었다)
+    static final int EXTRA_RAIL = 3;
     static final double MIN_LEG_METERS = 600;
     static final double WALK_PER_MIN = 80;
     static final double RAIL_PER_MIN = 600;
@@ -104,6 +104,9 @@ public class TransitGuide {
     public static final String WITH_BUS = "WITH_BUS";
     public static final String FASTER = "FASTER";
     static final int MAX_OPTIONS = 3;
+    /** 걷기보다 시간을 먼저 보는 차이: 15분 넘게 빠르고, 더 걷는 게 500m 안 */
+    static final double MUCH_FASTER_MINUTES = 15;
+    static final int MUCH_FASTER_EXTRA_WALK = 500;
     /** 덜 걷는 길이라고 보여 줄 만한 차이 (m) */
     static final int LESS_WALK_METERS = 150;
 
@@ -252,6 +255,7 @@ public class TransitGuide {
             }
         }
 
+        double directMeters = GeoUtils.distanceMeters(fromLat, fromLng, toLat, toLng);
         Candidate direct = null;     // 직통 중 가장 나은 것
         Candidate transfer = null;   // 한 번 갈아타기 중 가장 나은 것
         Map<String, Candidate> byLines = new HashMap<>();   // 노선 조합별 가장 나은 것 (경로 고르기용)
@@ -261,7 +265,7 @@ public class TransitGuide {
                 if (!usable(lineA)) continue;
                 // 직통
                 for (int[] e : endsByLine.getOrDefault(a.line(), List.of())) {
-                    if (e[0] == a.position()) continue;
+                    if (e[0] == a.position() || pointless(g, st, e, directMeters)) continue;
                     double cost = walk(st[1]) + walk(e[2]) + ride(g, lineA, a.position(), e[0]);
                     Candidate c = new Candidate(cost, st, e, a, null, null, bus(lineA), 1);
                     if (better(c, direct, pref)) direct = c;
@@ -279,7 +283,7 @@ public class TransitGuide {
                         if (b.line() == a.line()) continue;
                         TransitGraph.Line lineB = g.line(b.line());
                         for (int[] e : endsByLine.getOrDefault(b.line(), List.of())) {
-                            if (e[0] == b.position()) continue;
+                            if (e[0] == b.position() || pointless(g, st, e, directMeters)) continue;
                             double cost = base + walk(e[2]) + ride(g, lineB, b.position(), e[0]);
                             Candidate c = new Candidate(cost, st, e, a, new TransitGraph.Stop(a.line(), pos),
                                     new TransitGraph.Stop(b.line(), b.position()), bus(lineA) + bus(lineB), 2);
@@ -329,10 +333,26 @@ public class TransitGuide {
         if (best == null) return true;
         int mc = c.mismatches(pref), mb = best.mismatches(pref);
         if (mc != mb) return mc < mb;
+        // 15분 넘게 빠르고 더 걷는 게 500m 안이면 빠른 길 (12-02: 교토역 → 아라시야마가 JR 대신 버스 21정거장이었다)
+        if (c.cost + MUCH_FASTER_MINUTES < best.cost && c.walkMeters() - best.walkMeters() <= MUCH_FASTER_EXTRA_WALK) return true;
+        if (best.cost + MUCH_FASTER_MINUTES < c.cost && best.walkMeters() - c.walkMeters() <= MUCH_FASTER_EXTRA_WALK) return false;
         int walkC = c.walkMeters() / WALK_BUCKET_METERS;
         int walkB = best.walkMeters() / WALK_BUCKET_METERS;
         if (walkC != walkB) return walkC < walkB;
         return c.cost < best.cost;
+    }
+
+    /**
+     * 타도 소용없는 길 (12-02 전 도시 점검): 탄 역 근처(400m)로 다시 돌아와 내리거나(긴테쓰나라 → 신오미야 → 긴테쓰나라,
+     * 가마쿠라 → 와다즈카 → 가마쿠라), 역까지·역에서 걷는 거리 합이 그냥 걸어가는 거리의 80% 이상인 길
+     * (히로시마역 → 걸어서 이나리마치 → 히로시마역 → 걸어서 슛케이엔)
+     */
+    static final double POINTLESS_WALK_SHARE = 0.8;
+
+    static boolean pointless(TransitGraph g, int[] start, int[] end, double directMeters) {
+        if (start[1] + end[2] >= directMeters * POINTLESS_WALK_SHARE) return true;
+        TransitGraph.Station a = g.station(start[0]), b = g.station(end[1]);
+        return GeoUtils.distanceMeters(a.lat(), a.lng(), b.lat(), b.lng()) <= SAME_STATION_METERS;
     }
 
     /** 비교 값 계산 중의 후보. transferA = 노선 A 에서 내리는 위치, transferB = 노선 B 에서 타는 위치 (직통이면 null) */
@@ -433,21 +453,24 @@ public class TransitGuide {
     /** 걸어갈 수 있는 역 중 쓸 수 있는 노선이 서는 곳 (가까운 순 NEAR_LIMIT 곳). 신칸센 승강장처럼 따로 묶인 역은 건너뛴다 */
     private static List<int[]> usableNear(TransitGraph g, double lat, double lng, double radius) {
         List<int[]> result = new ArrayList<>();
-        int rail = 0;
+        int extra = 0;
+        java.util.Set<String> railLines = new java.util.HashSet<>();   // 이미 넣은 역에 서는 철도 노선 이름
         for (int[] n : g.near(lat, lng, radius, NEAR_POOL)) {
             boolean usable = g.stopsAt(n[0]).stream().anyMatch(s -> usable(g.line(s.line())));
             if (!usable) continue;
-            boolean hasRail = g.stopsAt(n[0]).stream()
-                    .anyMatch(s -> usable(g.line(s.line())) && !"bus".equals(g.line(s.line()).mode()));
-            // 가까운 역 6곳 + 버스 정류장에 밀린 철도역 2곳까지 (교토 시내처럼 정류장이 촘촘한 곳)
+            List<String> rails = g.stopsAt(n[0]).stream().map(s -> g.line(s.line()))
+                    .filter(l -> usable(l) && !"bus".equals(l.mode())).map(TransitGraph.Line::name).toList();
+            // 가까운 역 6곳 + 버스 정류장에 밀린 철도역 (교토 시내처럼 정류장이 촘촘한 곳).
+            // 12-02: 철도역 수가 아니라 아직 없는 철도 노선의 가장 가까운 역을 넣는다 — 아라시야마는 란덴·도롯코 역이 먼저 차서
+            // 786m 의 JR 사가아라시야마역(교토역 직통)이 빠지고 버스 19정거장이 나왔다
             if (result.size() < NEAR_LIMIT) {
                 result.add(n);
-                if (hasRail) rail++;
-            } else if (hasRail && rail < EXTRA_RAIL) {
+                railLines.addAll(rails);
+            } else if (extra < EXTRA_RAIL && rails.stream().anyMatch(l -> !railLines.contains(l))) {
                 result.add(n);
-                rail++;
+                railLines.addAll(rails);
+                extra++;
             }
-            if (result.size() >= NEAR_LIMIT && rail >= EXTRA_RAIL) break;
         }
         return result;
     }
