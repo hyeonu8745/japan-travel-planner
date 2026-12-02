@@ -110,6 +110,18 @@ public record ItineraryResponseDto(
     }
 
     /**
+     * 열차 구간 노선 카드는 안내 문구와 맞을 때만 (12-02, 15개 경로 확인).
+     * 고속버스로 가는 길(가와구치코·유후인·벳푸·다카야마)은 철도 경로가 나와도 붙이지 않고,
+     * 안내는 직통인데 데이터에 급행 직통이 없어 갈아타는 길이 나오면(교토 → 나라 긴테쓰 급행) 붙이지 않는다
+     */
+    static TransitPlan trainRoute(String label, TransitPlan route) {
+        if (route == null || label == null) return null;
+        if (label.contains("버스")) return null;
+        if (route.segments().size() > 1 && !label.contains("환승")) return null;
+        return route;
+    }
+
+    /**
      * 당일치기 도시 사이 열차 구간 (12-02). transfers 의 DAY_TRIP_GO·BACK 에 붙는다.
      * 화면 순서: route(숙소 ↔ 숙소 도시 역, 시내 경로) → train(역 ↔ 역) → 그 도시. route 는 숙소 쪽 구간만이라 따로 보여 준다
      *
@@ -117,7 +129,15 @@ public record ItineraryResponseDto(
      * @param label   타는 열차 (예: JR 신쾌속), minutes 편도 분, fareYen 편도 1인 운임
      * @param mapsUrl 두 역 사이 Google 지도 대중교통 길찾기
      */
-    public record TrainLegDto(String from, String to, String label, int minutes, int fareYen, String mapsUrl) {
+    public record TrainLegDto(String from, String to, String label, int minutes, int fareYen, String mapsUrl,
+                              TransitPlan route) {
+        /**
+         * route = 두 역 사이 노선 카드·지도 선 (12-02, 우메다 카드 다음에 열차 구간 경로가 없었다). 시간·운임은 위 값(공식 운임표)이고
+         * route 는 보여 주기만 한다. 특급·신칸센은 노선 데이터에서 빼므로 보통·쾌속 노선으로 나오고, 못 찾으면 null
+         */
+        public TrainLegDto(String from, String to, String label, int minutes, int fareYen, String mapsUrl) {
+            this(from, to, label, minutes, fareYen, mapsUrl, null);
+        }
     }
 
     /**
@@ -409,9 +429,11 @@ public record ItineraryResponseDto(
                     com.example.japantravelplanner.itinerary.planner.DayTrips.baseOn(trip, day.getDate())));
             var trainFrom = go ? station : other;
             var trainTo = go ? other : station;
+            TransitPlan trainRoute = trainRoute(dayTrip.get().label(), (transit == null ? TransitLookup.NONE : transit)
+                    .plan(trainFrom.lat(), trainFrom.lng(), trainTo.lat(), trainTo.lng()).orElse(null));
             TrainLegDto train = new TrainLegDto(trainFrom.name(), trainTo.name(), dayTrip.get().label(),
                     dayTrip.get().minutes(), dayTrip.get().fareYen(),
-                    mapsUrl(trainFrom.lat(), trainFrom.lng(), trainTo.lat(), trainTo.lng(), LegMode.TRANSIT));
+                    mapsUrl(trainFrom.lat(), trainFrom.lng(), trainTo.lat(), trainTo.lng(), LegMode.TRANSIT), trainRoute);
             return new TransferDto(st.time(), st.kind(), st.label(), st.position(), route,
                     mapsUrl(fromLat, fromLng, toLat, toLng, LegMode.TRANSIT), options, route == null ? null : route.key(), train);
         }).toList();

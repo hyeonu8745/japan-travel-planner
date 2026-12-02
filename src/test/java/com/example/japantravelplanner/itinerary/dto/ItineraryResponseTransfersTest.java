@@ -72,9 +72,12 @@ class ItineraryResponseTransfersTest {
         List<ItineraryResponseDto.TransferDto> steps = ItineraryResponseDto.transfersOf(osaka, kyoto, 4, lookup);
 
         assertThat(steps).extracting(ItineraryResponseDto.TransferDto::route).containsExactly(plan, plan);
-        assertThat(asked.get(0)[0]).isEqualTo(34.6625);                       // 갈 때: 숙소에서 출발
-        assertThat(asked.get(1)[2]).isEqualTo(34.6625);                       // 올 때: 숙소에 도착
-        assertThat(asked.get(0)[2]).isEqualTo(asked.get(1)[0]);               // 같은 출발역
+        // 숙소 쪽 구간만 (12-02 부터 역 ↔ 역 열차 구간도 같은 lookup 으로 찾는다)
+        List<double[]> hotel = asked.stream().filter(a -> a[0] == 34.6625 || a[2] == 34.6625).toList();
+        assertThat(hotel).hasSize(2);
+        assertThat(hotel.get(0)[0]).isEqualTo(34.6625);                       // 갈 때: 숙소에서 출발
+        assertThat(hotel.get(1)[2]).isEqualTo(34.6625);                       // 올 때: 숙소에 도착
+        assertThat(hotel.get(0)[2]).isEqualTo(hotel.get(1)[0]);               // 같은 출발역
         assertThat(steps.get(0).mapsUrl()).contains("origin=34.662500,135.502100").contains("travelmode=transit");
         // 12-02: 숙소 ↔ 역 경로 다음의 열차 구간도 따로 (화면에 "오사카역 → 교토역 JR 신쾌속"이 빠져 있었다)
         var go = steps.get(0).train();
@@ -126,9 +129,24 @@ class ItineraryResponseTransfersTest {
         assertThat(after.get(0).route()).isEqualTo(yotsubashi);
         assertThat(after.get(0).routeKey()).isEqualTo(yotsubashi.key());
         assertThat(after.get(1).route()).isEqualTo(midosuji);
+        // 열차 구간 노선 카드도 (오사카역 ↔ 교토역, 이 시험에서는 가짜 경로)
+        assertThat(after.get(0).train().route()).isEqualTo(midosuji);
 
         kyoto.chooseTransfer(true, "없어진 노선:A>B");   // 데이터가 바뀌어 후보에 없으면 추천
         assertThat(ItineraryResponseDto.transfersOf(osaka, kyoto, 4, lookup).get(0).route()).isEqualTo(midosuji);
+    }
+
+    @Test
+    void 열차_구간_노선_카드는_안내와_맞을_때만_붙인다() {
+        var one = line("JR京都線");
+        var two = new com.example.japantravelplanner.itinerary.transit.TransitPlan("近鉄京都", "긴테쓰교토", 100, "近鉄奈良", "긴테쓰나라", 100,
+                List.of(one.segments().get(0), one.segments().get(0)));
+
+        assertThat(ItineraryResponseDto.trainRoute("JR 신쾌속", one)).isEqualTo(one);
+        assertThat(ItineraryResponseDto.trainRoute("고속버스 (예약)", one)).isNull();             // 버스로 가는 날에 철도 카드 X
+        assertThat(ItineraryResponseDto.trainRoute("긴테쓰 교토선 급행", two)).isNull();          // 직통 안내인데 갈아타는 길
+        assertThat(ItineraryResponseDto.trainRoute("JR 닛포본선·규다이본선 (오이타 환승)", two)).isEqualTo(two);
+        assertThat(ItineraryResponseDto.trainRoute("JR 신쾌속", null)).isNull();
     }
 
     @Test
