@@ -366,14 +366,46 @@ public class TransitGuide {
             TransitGraph.Station a = g.station(line.stations()[fromPos]);
             TransitGraph.Station b = g.station(line.stations()[toPos]);
             List<TransitPlan.Point> path = new ArrayList<>();
-            int step = toPos >= fromPos ? 1 : -1;
-            for (int pos = fromPos; ; pos += step) {
-                TransitGraph.Station st = g.station(line.stations()[pos]);
+            // 지도 선: 쾌속·급행은 서는 역만 있어 40km 를 직선 몇 개로 그었다 (12-02, 오사카 → 교토 新快速 3정거장).
+            // 같은 두 역을 지나는 다른 철도 노선(보통열차) 중 사이 역이 가장 많은 것의 역 순서로 긋는다. 정거장 수는 탄 노선 그대로
+            // 돌아가는 길(순환선 반대쪽 등)은 안 쓰게 탄 노선 길이의 1.25배까지만
+            int[] seq = line.stations();
+            int pFrom = fromPos, pTo = toPos;
+            if (!"bus".equals(line.mode())) {
+                double limit = length(g, seq, fromPos, toPos) * 1.25 + 200;
+                for (TransitGraph.Stop st : g.stopsAt(seq[fromPos])) {
+                    TransitGraph.Line other = g.line(st.line());
+                    if ("bus".equals(other.mode())) continue;
+                    int[] os = other.stations();
+                    for (int i = 0; i < os.length; i++) {
+                        if (os[i] == line.stations()[toPos] && Math.abs(i - st.position()) > Math.abs(pTo - pFrom)
+                                && length(g, os, st.position(), i) <= limit) {
+                            seq = os;
+                            pFrom = st.position();
+                            pTo = i;
+                        }
+                    }
+                }
+            }
+            int step = pTo >= pFrom ? 1 : -1;
+            for (int pos = pFrom; ; pos += step) {
+                TransitGraph.Station st = g.station(seq[pos]);
                 path.add(new TransitPlan.Point(st.name(), st.nameKo(), round(st.lat()), round(st.lng())));
-                if (pos == toPos) break;
+                if (pos == pTo) break;
             }
             return new TransitPlan.Segment(line.name(), line.mode(), line.ref(), line.colour(), line.operator(),
                     a.name(), a.nameKo(), b.name(), b.nameKo(), Math.abs(toPos - fromPos), List.copyOf(path));
+        }
+
+        /** 노선의 두 위치 사이 역을 이은 길이 (m) */
+        private static double length(TransitGraph g, int[] seq, int from, int to) {
+            double sum = 0;
+            int step = to >= from ? 1 : -1;
+            for (int pos = from; pos != to; pos += step) {
+                TransitGraph.Station x = g.station(seq[pos]), y = g.station(seq[pos + step]);
+                sum += GeoUtils.distanceMeters(x.lat(), x.lng(), y.lat(), y.lng());
+            }
+            return sum;
         }
 
         /** 좌표는 소수 6자리 (약 10cm) */

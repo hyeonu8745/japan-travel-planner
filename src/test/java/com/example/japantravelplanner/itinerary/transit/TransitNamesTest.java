@@ -104,6 +104,28 @@ class TransitNamesTest {
     }
 
     @Test
+    void 쾌속_구간의_지도_선은_같은_두_역을_지나는_보통열차_역으로_긋는다() {
+        // 쾌속: A → C (서는 역 둘). 보통: A → B → C. 돌아가는 노선: A → X(멀리) → C 는 쓰지 않는다
+        List<TransitGraph.StopRow> stops = List.of(
+                new TransitGraph.StopRow("a", "A", null, null, 34.700, 135.500),
+                new TransitGraph.StopRow("b", "B", null, null, 34.850, 135.620),
+                new TransitGraph.StopRow("c", "C", null, null, 34.985, 135.758),
+                new TransitGraph.StopRow("x", "X", null, null, 35.300, 135.300),
+                new TransitGraph.StopRow("y", "Y", null, null, 35.300, 135.900));
+        List<TransitGraph.RouteRow> routes = List.of(
+                new TransitGraph.RouteRow("r", "train", null, "新快速", "JR", null, List.of("a", "c")),
+                new TransitGraph.RouteRow("l", "train", null, "普通", "JR", null, List.of("a", "b", "c")),
+                new TransitGraph.RouteRow("w", "train", null, "遠回り", "JR", null, List.of("a", "x", "y", "c")));
+        TransitGuide guide = new TransitGuide(new TransitGraph(stops, routes));
+
+        var plan = guide.plan(34.700, 135.500, 34.985, 135.758).orElseThrow();
+        var seg = plan.segments().get(0);
+        assertThat(seg.line()).contains("新快速");
+        assertThat(seg.stops()).isEqualTo(1);                                          // 정거장 수는 탄 노선 그대로
+        assertThat(seg.path()).extracting(TransitPlan.Point::name).containsExactly("A", "B", "C");
+    }
+
+    @Test
     void 기요미즈데라는_정문_쪽으로_길을_찾는다() {
         // 본당 좌표로 찾으면 남쪽 뒷길 정류장(池田町)이 나왔다 → 니오몬, 五条坂·清水道 쪽
         double[] gate = Entrances.of("清水寺").orElseThrow();
