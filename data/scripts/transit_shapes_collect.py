@@ -50,7 +50,7 @@ BUS_MAX_SPAN_KM = 60   # 이보다 넓게 퍼진 버스는 고속·야간버스 
 
 
 def route_ids():
-    """모양을 받을 노선: 역이 2개 이상(경로 안내에 쓰는 노선)이고, 특급·고속버스가 아닌 것"""
+    """모양을 받을 노선: 역(없으면 승강장)이 2개 이상(경로 안내에 쓰는 노선)이고, 특급·고속버스가 아닌 것"""
     files = glob.glob(os.path.join(OSM, "*_routes.json")) + glob.glob(os.path.join(DATA, "extra", "bus_*_routes.json"))
     found = {}
     for path in files:
@@ -67,7 +67,7 @@ def route_ids():
                 name = (r.get("nameJa") or r.get("name") or "").strip()
                 if not rid.isdigit() or r.get("route") not in MODE_ORDER or PAID_EXPRESS.search(name):
                     continue
-                stops = r.get("stops") or []
+                stops = r.get("stops") or r.get("platforms") or []   # 버스는 정류장이 platforms 에만 있는 경우가 많다 (transit_build 와 같게)
                 if len(stops) < 2:
                     continue
                 if r["route"] in ("bus", "trolleybus"):
