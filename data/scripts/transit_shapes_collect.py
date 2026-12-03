@@ -6,7 +6,7 @@
     정리만 다시:        python data/scripts/transit_shapes_collect.py --build
 
 출력 (.gitignore, data/osm_rail/)
-- raw/shapes_<번호>.json : Overpass 원본 (노선 6개씩, 받은 묶음은 다음 실행에서 건너뜀 → 끊겨도 이어 받기)
+- raw/shapes_<번호>.json : Overpass 원본 (노선 6개씩, 파일에 적힌 노선은 다음 실행에서 건너뜀 → 끊겨도 이어 받기)
 - shapes.json            : {노선 아이디: [[위도, 경도], …]} — 이은 선을 10m 기준으로 줄이고 소수 5자리
 그다음 python data/scripts/transit_build.py 가 clean_transit.json 의 노선마다 shape 로 붙이고,
 서버 transit 프로필(gradlew bootRun --args="--spring.profiles.active=transit")이 DB 에 넣는다.
@@ -15,6 +15,7 @@
 """
 import glob
 import json
+import re
 import math
 import os
 import sys
@@ -32,30 +33,92 @@ TOLERANCE_M = 10
 TRACK_ROLES = {"", "forward", "backward", "main", "route"}   # 승강장(platform)·정류장(stop) 아닌 선로·도로
 
 
+# 서버가 쓰지 않는 특급·신칸센(TransitGuide.PAID_EXPRESS 와 같은 말 + 장거리 열차 이름). 12-02: 이런 노선이 수백 km 라
+# 받는 데 몇 분씩 걸리고 서버 502 의 원인이었다 → 받지 않는다
+PAID_EXPRESS = re.compile(
+    "特急|新幹線|ライナー|ロマンスカー|はるか|ラピート|スカイライナー|成田エクスプレス|Shinkansen|Limited Express"
+    "|宗谷|はやて|日光|ふじさん"
+    "|^(のぞみ|ひかり|こだま|みずほ|さくら|つばめ|はやぶさ|やまびこ|なすの|とき|たにがわ|かがやき|はくたか"
+    "|あさま|つるぎ|ソニック|にちりん|ゆふ|ゆふいんの森|かもめ|みどり|ハウステンボス|きらめき|かいおう|サンダーバード|しらさぎ|ひだ|しなの"
+    "|くろしお|こうのとり|きのさき|はまかぜ|スーパーはくと|あずさ|かいじ|ひたち|ときわ|踊り子|サフィール踊り子|スペーシア|けごん|きぬ"
+    "|ふじかわ|富士回遊|カムイ|すずらん|北斗|ライラック|おおぞら|とかち)")
+# 시내에서 자주 타는 것부터: 버스·노면전차·모노레일·지하철 → 철도
+MODE_ORDER = {"bus": 0, "trolleybus": 0, "tram": 1, "light_rail": 1, "monorail": 1, "funicular": 1, "subway": 2, "train": 3}
+
+
+BUS_MAX_SPAN_KM = 60   # 이보다 넓게 퍼진 버스는 고속·야간버스 (千葉京都線 같은 것). 경로 안내에 안 쓰고 받기만 무겁다
+
+
 def route_ids():
+    """모양을 받을 노선: 역이 2개 이상(경로 안내에 쓰는 노선)이고, 특급·고속버스가 아닌 것"""
     files = glob.glob(os.path.join(OSM, "*_routes.json")) + glob.glob(os.path.join(DATA, "extra", "bus_*_routes.json"))
-    ids = set()
+    found = {}
     for path in files:
+        stops_path = path.replace("_routes.json", "_stops.json")
+        coords = {}
+        if os.path.exists(stops_path):
+            with open(stops_path, encoding="utf-8") as f:
+                for k, v in json.load(f).items():
+                    if isinstance(v, dict) and v.get("lat") is not None:
+                        coords[str(k)] = (v["lat"], v["lng"])
         with open(path, encoding="utf-8") as f:
             for r in json.load(f):
                 rid = str(r.get("id"))
-                if rid.isdigit():
-                    ids.add(int(rid))
-    return sorted(ids)
+                name = (r.get("nameJa") or r.get("name") or "").strip()
+                if not rid.isdigit() or r.get("route") not in MODE_ORDER or PAID_EXPRESS.search(name):
+                    continue
+                stops = r.get("stops") or []
+                if len(stops) < 2:
+                    continue
+                if r["route"] in ("bus", "trolleybus"):
+                    pts = [coords[str(x)] for x in stops if str(x) in coords]
+                    if pts and span_km(pts) > BUS_MAX_SPAN_KM:
+                        continue
+                found[int(rid)] = MODE_ORDER[r["route"]]
+    return sorted(found, key=lambda i: (found[i], i))
+
+
+def span_km(pts):
+    lats = [p[0] for p in pts]
+    lngs = [p[1] for p in pts]
+    return meters((min(lats), min(lngs)), (max(lats), max(lngs))) / 1000
+
+
+def downloaded():
+    """이미 받은 노선 아이디와 다음 파일 번호 (예전 묶음 파일도 그대로 쓴다)"""
+    ids, last = set(), -1
+    for path in glob.glob(os.path.join(RAW, "shapes_*.json")):
+        with open(path, encoding="utf-8") as f:
+            ids.update(json.load(f)["ids"])
+        last = max(last, int(os.path.basename(path)[7:10]))
+    return ids, last + 1
 
 
 def query(ids):
     # 관계는 구성원 순서만(태그 없이), way 는 좌표만(skel) → 응답을 가볍게
-    return f"[out:json][timeout:180];rel(id:{','.join(map(str, ids))});out skel;way(r);out skel geom qt;"
+    return f"[out:json][timeout:90];rel(id:{','.join(map(str, ids))});out skel;way(r);out skel geom qt;"
+
+
+CLIENT_TIMEOUT = 100   # 초. 긴 노선이 섞여 서버가 오래 붙잡고 있으면(12-02: 5분 기다리다 끊김) 일찍 포기하고 반으로 나눈다
+
+
+def post(url, q):
+    import urllib.parse
+    import urllib.request
+    body = urllib.parse.urlencode({"data": q}).encode()
+    req = urllib.request.Request(url, data=body, headers={"User-Agent": "TabiMate-transit-shapes/1.0", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=CLIENT_TIMEOUT) as res:
+        return json.loads(res.read().decode("utf-8"))
 
 
 def fetch(chunk, label):
     """서버 3곳을 한 번씩 돌려 묻고, 다 실패하면 묶음을 반으로 나눠 다시 (노선 하나까지). 끝내 못 받은 노선은 빼고 돌려준다"""
-    from osm_rail_collect import OVERPASS, post
+    from osm_rail_collect import OVERPASS
     for attempt in range(2):
         for server in OVERPASS:
             try:
-                part = post(server, {"data": query(chunk)})
+                print(f"    {label} 노선 {len(chunk)}개 묻는 중 ({server.split('/')[2]})", flush=True)
+                part = post(server, query(chunk))
                 remark = part.get("remark") or ""
                 if "runtime error" in remark or "timed out" in remark or "out of memory" in remark:
                     raise RuntimeError(remark[:60])
@@ -63,6 +126,8 @@ def fetch(chunk, label):
             except Exception as e:
                 print(f"    {label} 실패({server.split('/')[2]}: {str(e)[:60]})")
                 time.sleep(5)
+        if len(chunk) > 1:
+            break   # 여러 노선이면 한 바퀴만 돌고 바로 나눈다 (큰 노선 하나가 묶음 전체를 막는 경우가 많다)
         time.sleep(20)
     if len(chunk) == 1:
         print(f"    {label} 노선 {chunk[0]} 못 받음 (역을 잇는 선으로)")
@@ -73,17 +138,17 @@ def fetch(chunk, label):
 
 def collect():
     os.makedirs(RAW, exist_ok=True)
-    ids = route_ids()
+    done, next_file = downloaded()
+    ids = [i for i in route_ids() if i not in done]
     batches = [ids[i:i + BATCH] for i in range(0, len(ids), BATCH)]
-    print(f"노선 {len(ids)}개 → {len(batches)}묶음")
+    print(f"받은 노선 {len(done)}개, 남은 노선 {len(ids)}개 → {len(batches)}묶음 (버스·노면전차·지하철 먼저, 특급 빼고)")
     for n, chunk in enumerate(batches):
-        path = os.path.join(RAW, f"shapes_{n:03d}.json")
-        if os.path.exists(path):
-            continue
+        path = os.path.join(RAW, f"shapes_{next_file + n:03d}.json")
         elements = fetch(chunk, f"shapes {n + 1}/{len(batches)}")
+        got = [e["id"] for e in elements if e.get("type") == "relation"]   # 못 받은 노선은 기록하지 않아 다음에 다시 묻는다
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"ids": chunk, "elements": elements}, f, ensure_ascii=False)
-        print(f"  {n + 1}/{len(batches)} 받음 ({len(elements)})")
+            json.dump({"ids": got, "elements": elements}, f, ensure_ascii=False)
+        print(f"  {n + 1}/{len(batches)} 받음 (노선 {len(got)}/{len(chunk)})")
         time.sleep(1)
 
 

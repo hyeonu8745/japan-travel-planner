@@ -435,6 +435,18 @@ public class TransitGuide {
                 path.add(new TransitPlan.Point(st.name(), st.nameKo(), round(st.lat()), round(st.lng())));
                 if (pos == pTo) break;
             }
+            // 탄 노선에 모양이 없으면(반대 방향 관계만 받았거나 국토수치정보 노선) 같은 두 역을 지나는 같은 종류 노선의 모양
+            if (shapeOwner.shape() == null) {
+                int alight = line.stations()[toPos];
+                for (TransitGraph.Stop st : g.stopsAt(line.stations()[fromPos])) {
+                    TransitGraph.Line other = g.line(st.line());
+                    if (other.shape() == null || "bus".equals(other.mode()) != isBus) continue;
+                    if (java.util.Arrays.stream(other.stations()).anyMatch(x -> x == alight)) {
+                        shapeOwner = other;
+                        break;
+                    }
+                }
+            }
             // 노선 모양이 있으면 실제 선로·도로를 따라 (12-02 사용자: 정류장끼리 직선이 건물·강 위를 가로질렀다)
             List<TransitPlan.Point> shaped = shapePath(shapeOwner.shape() != null ? shapeOwner.shape() : line.shape(), a, b,
                     length(g, seq, pFrom, pTo));
@@ -454,55 +466,62 @@ public class TransitGuide {
         static List<TransitPlan.Point> shapePath(double[][] shape, TransitGraph.Station a, TransitGraph.Station b,
                                                  double stationMeters) {
             if (shape == null || shape.length < 2) return null;
-            int ia = nearestVertex(shape, a.lat(), a.lng()), ib = nearestVertex(shape, b.lat(), b.lng());
-            if (ia == ib) return null;
-            if (GeoUtils.distanceMeters(a.lat(), a.lng(), shape[ia][0], shape[ia][1]) > SHAPE_SNAP_METERS
-                    || GeoUtils.distanceMeters(b.lat(), b.lng(), shape[ib][0], shape[ib][1]) > SHAPE_SNAP_METERS) {
-                return null;
-            }
-            List<double[]> cut = new ArrayList<>();
-            int step = ib > ia ? 1 : -1;
-            for (int i = ia; ; i += step) {
-                cut.add(shape[i]);
-                if (i == ib) break;
-            }
+            // 꼭짓점이 아니라 선분에 내린 발로 맞춘다 (12-02: 모양을 10m 기준으로 줄여 꼭짓점이 드문드문이라, 꼭짓점으로 재면
+            // 역 대부분이 250m 밖으로 나왔다. 선분 기준으로는 받은 노선 역 964곳이 모두 150m 안)
+            double[] pa = project(shape, a.lat(), a.lng()), pb = project(shape, b.lat(), b.lng());
+            if (pa[3] > SHAPE_SNAP_METERS || pb[3] > SHAPE_SNAP_METERS) return null;
+            List<double[]> cut = between(shape, pa, pb, false);
             boolean closed = GeoUtils.distanceMeters(shape[0][0], shape[0][1], shape[shape.length - 1][0], shape[shape.length - 1][1]) < 300;
-            if (closed && !fits(cut, stationMeters)) {
-                // 이음매를 넘어 반대쪽으로
-                List<double[]> wrap = new ArrayList<>();
-                int n = shape.length - 1;   // 끝 점 = 첫 점
-                for (int k = 0, i = ia; k <= n; k++, i = Math.floorMod(i - step, n)) {
-                    wrap.add(shape[i]);
-                    if (i == ib) break;
-                }
-                cut = wrap;
-            }
-            if (!fits(cut, stationMeters)) return null;
+            if (closed && !fits(cut, stationMeters)) cut = between(shape, pa, pb, true);   // 이음매를 넘어 반대쪽으로
+            if (cut.size() < 2 || !fits(cut, stationMeters)) return null;
             List<TransitPlan.Point> out = new ArrayList<>(cut.size() + 2);
             out.add(new TransitPlan.Point(a.name(), a.nameKo(), round(a.lat()), round(a.lng())));
+            // 양 끝은 발 대신 역 좌표 (역은 선에서 150m 안이라 바로 잇는다)
             for (int i = 1; i < cut.size() - 1; i++) out.add(new TransitPlan.Point(null, null, round(cut.get(i)[0]), round(cut.get(i)[1])));
             out.add(new TransitPlan.Point(b.name(), b.nameKo(), round(b.lat()), round(b.lng())));
             return out;
+        }
+
+        /** 점을 모양에 내린 발: {선분 번호 + 비율(0~1), 위도, 경도, 거리 m} */
+        static double[] project(double[][] shape, double lat, double lng) {
+            double cos = Math.cos(Math.toRadians(lat));
+            double[] best = null;
+            for (int i = 1; i < shape.length; i++) {
+                double ay = shape[i - 1][0], ax = shape[i - 1][1] * cos, by = shape[i][0], bx = shape[i][1] * cos;
+                double py = lat, px = lng * cos, dy = by - ay, dx = bx - ax;
+                double len2 = dx * dx + dy * dy;
+                double t = len2 == 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+                double fy = ay + t * dy, fx = (ax + t * dx) / cos;
+                double d = GeoUtils.distanceMeters(lat, lng, fy, fx);
+                if (best == null || d < best[3]) best = new double[]{i - 1 + t, fy, fx, d};
+            }
+            return best;
+        }
+
+        /** 두 발 사이의 모양 (발 → 사이 꼭짓점들 → 발). wrap 이면 닫힌 모양의 반대쪽으로 */
+        private static List<double[]> between(double[][] shape, double[] pa, double[] pb, boolean wrap) {
+            List<double[]> cut = new ArrayList<>();
+            cut.add(new double[]{pa[1], pa[2]});
+            double from = pa[0], to = pb[0];
+            int n = shape.length - 1;   // 선분 수
+            if (!wrap) {
+                if (to >= from) for (int v = (int) Math.floor(from) + 1; v <= Math.ceil(to) - 1 && v <= n; v++) cut.add(shape[v]);
+                else for (int v = (int) Math.ceil(from) - 1 + (from == Math.floor(from) ? 0 : 0); v >= Math.floor(to) + 1; v--) cut.add(shape[v]);
+            } else if (to >= from) {   // 뒤로 가서 처음으로 넘어감
+                for (int v = (int) Math.ceil(from) - 1; v >= 0; v--) cut.add(shape[v]);
+                for (int v = n - 1; v >= Math.floor(to) + 1; v--) cut.add(shape[v]);
+            } else {                   // 앞으로 가서 끝을 넘어감
+                for (int v = (int) Math.floor(from) + 1; v <= n; v++) cut.add(shape[v]);
+                for (int v = 1; v <= Math.ceil(to) - 1; v++) cut.add(shape[v]);
+            }
+            cut.add(new double[]{pb[1], pb[2]});
+            return cut;
         }
 
         private static boolean fits(List<double[]> cut, double stationMeters) {
             double len = 0;
             for (int i = 1; i < cut.size(); i++) len += GeoUtils.distanceMeters(cut.get(i - 1)[0], cut.get(i - 1)[1], cut.get(i)[0], cut.get(i)[1]);
             return len >= stationMeters * 0.7 && len <= stationMeters * 1.6 + 300;
-        }
-
-        private static int nearestVertex(double[][] shape, double lat, double lng) {
-            int best = 0;
-            double bestD = Double.MAX_VALUE;
-            for (int i = 0; i < shape.length; i++) {
-                double dy = shape[i][0] - lat, dx = (shape[i][1] - lng) * Math.cos(Math.toRadians(lat));
-                double d = dy * dy + dx * dx;
-                if (d < bestD) {
-                    bestD = d;
-                    best = i;
-                }
-            }
-            return best;
         }
 
         /** 노선의 두 위치 사이 역을 이은 길이 (m) */

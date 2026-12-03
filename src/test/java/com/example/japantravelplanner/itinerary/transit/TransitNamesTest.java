@@ -231,6 +231,22 @@ class TransitNamesTest {
     }
 
     @Test
+    void 꼭짓점이_드문_모양도_선분에_내린_발로_역을_맞춘다() {
+        // 모양을 줄여 직선 구간은 꼭짓점이 2km 간격. 역 A·B 는 긴 선분 한가운데 (꼭짓점에서 1km), 선에서는 30m
+        double[][] shape = {{35.000, 135.000}, {35.000, 135.022}, {35.010, 135.030}, {35.010, 135.060}};
+        TransitGraph.Station a = new TransitGraph.Station(0, "A", null, null, 35.0003, 135.011);
+        TransitGraph.Station b = new TransitGraph.Station(1, "B", null, null, 35.0097, 135.045);
+
+        var path = TransitGuide.Candidate.shapePath(shape, a, b, 3500);
+
+        assertThat(path).isNotNull();
+        assertThat(path).extracting(TransitPlan.Point::lng).containsExactly(135.011, 135.022, 135.03, 135.045);
+        // 거꾸로 가도 같은 길을 반대 순서로
+        assertThat(TransitGuide.Candidate.shapePath(shape, b, a, 3500)).extracting(TransitPlan.Point::lng)
+                .containsExactly(135.045, 135.03, 135.022, 135.011);
+    }
+
+    @Test
     void 노선_모양이_역에서_멀거나_길이가_안_맞으면_역을_잇는_선() {
         TransitGraph.Station a = new TransitGraph.Station(0, "A", null, null, 35.000, 135.000);
         TransitGraph.Station b = new TransitGraph.Station(1, "B", null, null, 35.000, 135.020);
