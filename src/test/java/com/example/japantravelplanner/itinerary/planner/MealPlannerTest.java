@@ -104,6 +104,19 @@ class MealPlannerTest {
     }
 
     @Test
+    void 늦게_시작하는_날은_첫_관광지_근처에서_점심() {
+        // 12-04: 11:45 출발 날 중간에서 점심 → 점심이 맨 앞으로 와서 첫 관광지로 되돌아갔다
+        var late = new DayWindow(java.time.LocalTime.of(11, 45), java.time.LocalTime.of(21, 0), true, true);
+        TravelPoint p = MealPlanner.lunchAnchor(route(List.of(a), List.of(b, c), null), HOTEL, late);
+        assertThat(p.lat()).isEqualTo(a.lat());
+        assertThat(MealPlanner.lunchAnchor(route(List.of(), List.of(b, c), null), HOTEL, late).lat()).isEqualTo(b.lat());
+
+        var normal = new DayWindow(java.time.LocalTime.of(9, 30), java.time.LocalTime.of(21, 0), true, true);
+        assertThat(MealPlanner.lunchAnchor(route(List.of(a), List.of(b, c), null), HOTEL, normal).lat())
+                .isCloseTo(35.705, within(1e-9));
+    }
+
+    @Test
     void 오후가_없으면_오전_마지막_관광지_근처에서_점심() {
         TravelPoint p = MealPlanner.lunchAnchor(route(List.of(a, b), List.of(), null), HOTEL);
         assertThat(p.lat()).isEqualTo(b.lat());

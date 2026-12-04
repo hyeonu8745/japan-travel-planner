@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Set;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 
 /**
  * 정해진 관광지 순서 사이에 점심·저녁 식당을 넣는다.
@@ -40,7 +41,7 @@ public class MealPlanner {
                          MealBudget budget, FoodFilter filter, MealHistory history) {
         LocalDate date = route.day().date();   // 그날이 정기 휴일인 식당은 고르지 않는다
         PlannedMeal lunch = window.lunch()
-                ? pick(Meal.LUNCH, lunchAnchor(route, hotel), budget, filter, history, date)
+                ? pick(Meal.LUNCH, lunchAnchor(route, hotel, window), budget, filter, history, date)
                 : null;
         // 점심 위치 근처(3km 안)에 식당이 없으면 그날 다른 관광지 근처에서 (점심 위치에서 가까운 곳부터).
         // 11-29: 교토 료안지·금각사 사이 3km 안에 식당 데이터가 없어 점심이 통째로 빠졌다
@@ -136,6 +137,22 @@ public class MealPlanner {
             if (i != chosenIndex) alternatives.add(ranked.get(i));
         }
         return new PlannedMeal(meal, anchor, ranked.get(chosenIndex), List.copyOf(alternatives), repeated);
+    }
+
+    /** 이보다 늦게 시작하는 날(이동일·도착일 오후 출발)은 오전 관광 전에 점심부터 먹는다 */
+    static final LocalTime LATE_START = LocalTime.of(11, 0);
+
+    /**
+     * 늦게 시작하는 날은 첫 관광지 근처 (12-04: 11:45 출발 날 점심 위치를 호젠지 ↔ 시텐노지 중간으로 잡았는데,
+     * 점심이 맨 앞으로 와서 숙소 → 중간 식당 → 호젠지(되돌아감) → 시텐노지로 왔다 갔다 했다).
+     * 그 밖에는 {@link #lunchAnchor(DayRoute, TravelPoint)}
+     */
+    static TravelPoint lunchAnchor(DayRoute route, TravelPoint hotel, DayWindow window) {
+        if (window != null && window.start() != null && window.start().isAfter(LATE_START)) {
+            if (!route.morning().isEmpty()) return point("점심 기준(늦은 출발)", route.morning().get(0));
+            if (!route.afternoon().isEmpty()) return point("점심 기준(늦은 출발)", route.afternoon().get(0));
+        }
+        return lunchAnchor(route, hotel);
     }
 
     /** 오전 마지막 ↔ 오후 첫 관광지의 중간. 한쪽만 있으면 그곳, 둘 다 없으면 숙소 */

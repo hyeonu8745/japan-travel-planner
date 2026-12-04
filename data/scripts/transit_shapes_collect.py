@@ -108,29 +108,52 @@ def post(url, q):
     body = urllib.parse.urlencode({"data": q}).encode()
     req = urllib.request.Request(url, data=body, headers={"User-Agent": "TabiMate-transit-shapes/1.0", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=CLIENT_TIMEOUT) as res:
-        return json.loads(res.read().decode("utf-8"))
+        text = res.read().decode("utf-8", "replace")
+    try:
+        return json.loads(text)
+    except ValueError:
+        # JSON 대신 오류 안내 페이지(HTML)가 온 경우: 대개 "요청이 너무 많다"·"서버가 바쁘다"
+        body = re.sub(r"<[^>]+>", " ", text.split("<body", 1)[-1])   # 태그 걷고 본문만 ("rate_limited" 인지 "timed out" 인지)
+        body = " ".join(body.split()).removeprefix('>').strip()
+        if "Error" in body:
+            body = body[body.index("Error"):]   # 앞의 "data included ... openstreetmap.org" 안내는 빼고
+        if "timed out" in body or "out of memory" in body:
+            raise RuntimeError("heavy " + body[:140])   # 무거운 질의 → 나눠 본다
+        raise RuntimeError("busy-page " + body[:140])
 
 
-def fetch(chunk, label):
-    """서버 3곳을 한 번씩 돌려 묻고, 다 실패하면 묶음을 반으로 나눠 다시 (노선 하나까지). 끝내 못 받은 노선은 빼고 돌려준다"""
-    from osm_rail_collect import OVERPASS
-    for attempt in range(2):
-        for server in OVERPASS:
-            try:
-                print(f"    {label} 노선 {len(chunk)}개 묻는 중 ({server.split('/')[2]})", flush=True)
-                part = post(server, query(chunk))
-                remark = part.get("remark") or ""
-                if "runtime error" in remark or "timed out" in remark or "out of memory" in remark:
-                    raise RuntimeError(remark[:60])
-                return part.get("elements", [])
-            except Exception as e:
-                print(f"    {label} 실패({server.split('/')[2]}: {str(e)[:60]})")
-                time.sleep(5)
-        if len(chunk) > 1:
-            break   # 여러 노선이면 한 바퀴만 돌고 바로 나눈다 (큰 노선 하나가 묶음 전체를 막는 경우가 많다)
-        time.sleep(20)
+BUSY_WAIT = 60      # 초. 어느 서버도 '무겁다(시간 초과)'고 하지 않았는데 다 실패하면 서버 사정 → 나누지 말고 기다렸다 다시
+
+
+# 공용 서버 3곳 (osm_rail_collect 와 같음). 12-03: VK 미러(maps.mail.ru)는 PC 에서 인증서 확인이 안 돼 뺌
+from osm_rail_collect import OVERPASS
+BUSY_MAX_WAIT = 600   # 초. 붐빔이 이어지면 10분 간격으로 계속 다시 묻는다 (밤새 켜 두는 용도, 끄려면 Ctrl+C)
+
+
+def fetch(chunk, label, busy_rounds=0):
+    """서버 3곳을 한 번씩 돌려 묻는다. 모두 '붐빔'이면 기다렸다 다시, 시간 초과(노선이 무거움)면 묶음을 반으로 나눠 다시 (노선 하나까지).
+    끝내 못 받은 노선은 빼고 돌려준다 (기록하지 않으니 다음 실행 때 다시 묻는다)"""
+    heavy = False
+    for server in OVERPASS:
+        try:
+            print(f"    {label} 노선 {len(chunk)}개 묻는 중 ({server.split('/')[2]})", flush=True)
+            part = post(server, query(chunk))
+            remark = part.get("remark") or ""
+            if "runtime error" in remark or "timed out" in remark or "out of memory" in remark:
+                raise RuntimeError(remark[:60])
+            return part.get("elements", [])
+        except Exception as e:
+            msg = str(e)
+            heavy = heavy or msg.startswith("heavy") or "timed out" in msg   # 질의가 무거워 보이면 나눠 본다
+            print(f"    {label} 실패({server.split('/')[2]}: {msg[:160]})")
+            time.sleep(5)
+    if not heavy:   # 502·429·DB 내려감 등 서버 사정이니 묶음을 나누지 않고 기다린다 (나누면 요청만 늘어난다)
+        wait = min(BUSY_WAIT * (2 ** min(busy_rounds, 4)), BUSY_MAX_WAIT)   # 60 → 120 → 240 → 480 → 600 → 600 ...
+        print(f"    서버가 모두 붐비거나 내려가 있어요. {wait}초 기다렸다 다시 ({busy_rounds + 1}번째)", flush=True)
+        time.sleep(wait)
+        return fetch(chunk, label, busy_rounds + 1)
     if len(chunk) == 1:
-        print(f"    {label} 노선 {chunk[0]} 못 받음 (역을 잇는 선으로)")
+        print(f"    {label} 노선 {chunk[0]} 못 받음 (다음 실행 때 다시)")
         return []
     half = len(chunk) // 2
     return fetch(chunk[:half], label + "a") + fetch(chunk[half:], label + "b")
