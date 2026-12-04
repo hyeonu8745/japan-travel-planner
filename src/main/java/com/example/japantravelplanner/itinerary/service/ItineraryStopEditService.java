@@ -637,6 +637,12 @@ public class ItineraryStopEditService {
 
     /** position 자리에 넣을 수 있는 관광지 후보 (교체 후보와 같은 기준) */
     public AddAttractionCandidatesResponseDto addCandidates(Long userId, Long tripId, int dayNumber, int position) {
+        return addCandidates(userId, tripId, dayNumber, position, null);
+    }
+
+    /** named 가 있으면 그날 도시 전체에서 이름이 맞는 관광지만 (12-04, 관광지 교체의 같은 이름 메서드와 같다) */
+    public AddAttractionCandidatesResponseDto addCandidates(Long userId, Long tripId, int dayNumber, int position,
+                                                            java.util.function.Predicate<Attraction> named) {
         return versions.read(() -> {
             Trip trip = TripAccess.owned(tripRepository, userId, tripId);
             Itinerary latest = versions.latest(tripId);
@@ -645,8 +651,11 @@ public class ItineraryStopEditService {
             Context ctx = context(trip, latest, day);
 
             List<ScoredAttraction> near = findCandidates(ctx, anchor(ctx, position));
-            List<ScoredAttraction> found = ItineraryAttractionEditService.browse(near, eligible(ctx),
-                    CANDIDATE_LIMIT, ItineraryAttractionEditService.BROWSE_LIMIT);
+            List<ScoredAttraction> found = named != null
+                    ? eligible(ctx).stream().filter(c -> named.test(c.attraction()))
+                        .limit(ItineraryAttractionEditService.NAMED_LIMIT).toList()
+                    : ItineraryAttractionEditService.browse(near, eligible(ctx),
+                        CANDIDATE_LIMIT, ItineraryAttractionEditService.BROWSE_LIMIT);
             boolean broadened = near.stream().limit(CANDIDATE_LIMIT).anyMatch(c -> c.zone() != day.getZone());
             List<Slot> currentSlots = day.getStops().stream().map(Slot::of).toList();
             int baselineEnd = lastDepartureMinutes(retime(ctx, currentSlots), day.getWindowStart());

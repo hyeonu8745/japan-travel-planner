@@ -74,6 +74,8 @@ public class ItineraryAttractionEditService {
 
     /** 후보 목록 전체 수: 가까운 곳 뒤에 그날 도시의 다른 지역 관광지를 점수 순으로 채운다 (12-02, 직접 짤 때 멀리도 고르게) */
     static final int BROWSE_LIMIT = 20;
+    /** 이름으로 찾을 때 보여줄 수 (12-04) */
+    public static final int NAMED_LIMIT = 3;
 
     /** 같은 지역의 후보가 이 수보다 적으면 가까운 다른 지역 관광지도 후보에 넣는다 */
     static final int MIN_SAME_ZONE_CANDIDATES = 3;
@@ -137,10 +139,21 @@ public class ItineraryAttractionEditService {
 
     /** 관광지 항목 하나를 바꿀 때의 후보 (같은 지역 먼저, 점수 순, 넣었을 때 하루가 얼마나 밀리는지) */
     public AttractionCandidatesResponseDto candidates(Long userId, Long tripId, Long stopId) {
+        return candidates(userId, tripId, stopId, null);
+    }
+
+    /**
+     * named 가 있으면 그날 도시 전체에서 이름이 맞는 관광지만 (점수 순 최대 {@link #NAMED_LIMIT}곳, 12-04).
+     * 채팅에서 "니조성을 후시미 이나리로"처럼 가까운 후보 20곳 밖의 곳을 이름으로 말할 때
+     */
+    public AttractionCandidatesResponseDto candidates(Long userId, Long tripId, Long stopId,
+                                                      java.util.function.Predicate<Attraction> named) {
         return versions.read(() -> {
             Target target = load(userId, tripId, stopId);
             List<ScoredAttraction> near = findCandidates(target);
-            List<ScoredAttraction> found = browse(near, eligible(target), CANDIDATE_LIMIT, BROWSE_LIMIT);
+            List<ScoredAttraction> found = named != null
+                    ? eligible(target).stream().filter(c -> named.test(c.attraction())).limit(NAMED_LIMIT).toList()
+                    : browse(near, eligible(target), CANDIDATE_LIMIT, BROWSE_LIMIT);
             boolean broadened = near.stream().limit(CANDIDATE_LIMIT).anyMatch(c -> c.zone() != target.day().getZone());
             return toCandidatesResponse(target, found, broadened);
         });

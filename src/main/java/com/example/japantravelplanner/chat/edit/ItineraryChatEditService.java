@@ -406,6 +406,18 @@ public class ItineraryChatEditService {
                         attractionDetail(c.labels(), c.travel(), c.fitsInDay()),
                         matchesPlace(target, c.name(), c.nameKo(), c.labels(), true), false));
             }
+            // 가까운 후보에 없으면 그날 도시 전체에서 이름으로 (12-04: "니조성을 후시미 이나리로"에 근처 신사만 보여주던 것)
+            if (target != null && options.stream().noneMatch(Scored::matches)) {
+                AttractionCandidatesResponseDto named = attractionEditService.candidates(userId, tripId, stop.stopId(),
+                        a -> namesPlace(target, a.getName(), a.getNameKo(), a.getNameEn()));
+                if (named != null && !named.candidates().isEmpty()) {
+                    options.clear();
+                    for (var c : named.candidates()) {
+                        options.add(new Scored(c.id(), false, c.name(), c.nameKo(),
+                                attractionDetail(c.labels(), c.travel(), c.fitsInDay()), true, false));
+                    }
+                }
+            }
         } else {
             kind = PendingEdit.REPLACE_MEAL;
             Set<String> genres = target == null || stop.type() == StopType.CAFE ? Set.of()
@@ -461,6 +473,17 @@ public class ItineraryChatEditService {
             options.add(new Scored(c.id(), false, c.name(), c.nameKo(),
                     attractionDetail(c.labels(), c.travel(), c.fitsInDay()),
                     matchesPlace(target, c.name(), c.nameKo(), c.labels(), true), false));
+        }
+        if (target != null && options.stream().noneMatch(Scored::matches)) {   // 그날 도시 전체에서 이름으로 (12-04)
+            var named = stopEditService.addCandidates(userId, tripId, day, position,
+                    a -> namesPlace(target, a.getName(), a.getNameKo(), a.getNameEn()));
+            if (named != null && !named.candidates().isEmpty()) {
+                options.clear();
+                for (var c : named.candidates()) {
+                    options.add(new Scored(c.id(), false, c.name(), c.nameKo(),
+                            attractionDetail(c.labels(), c.travel(), c.fitsInDay()), true, false));
+                }
+            }
         }
         return propose(snapshot, PendingEdit.ADD, null, day, position, "DAY" + day + "에 넣을 곳", null, target, options);
     }
@@ -529,7 +552,11 @@ public class ItineraryChatEditService {
 
         StringBuilder sb = new StringBuilder();
         if (target != null && !exact) {
-            sb.append(where).append(" 근처에는 '").append(target).append("'에 맞는 곳이 없어요. 대신 이런 곳이 있어요.\n");
+            sb.append(where).append(" 근처에는 '").append(target).append("'에 맞는 곳이 없어요.");
+            if (PendingEdit.REPLACE_ATTRACTION.equals(kind) || PendingEdit.ADD.equals(kind)) {
+                sb.append(" 꼭 가려는 곳이면 구글 지도 링크를 보내 주세요.");   // 우리 관광지 데이터에 없는 곳 (12-04)
+            }
+            sb.append(" 대신 이런 곳이 있어요.\n");
         }
         if (options.size() == 1 && exact) {
             sb.append(where).append(": ").append(before == null ? "" : before + " → ").append(options.get(0).label())
@@ -1795,6 +1822,23 @@ public class ItineraryChatEditService {
         if (contains(name, t) || contains(nameKo, t)) return true;
         return labels != null && labels.stream().anyMatch(l -> contains(l, t)
                 || (labelInTarget && l != null && squeeze(l).length() >= 2 && t.contains(squeeze(l))));
+    }
+
+    /** 장소를 가리키는 말 끝에 붙는 종류 말 ("후시미 이나리 신사", "니조 성") — 이름 비교 전에 뗀다 */
+    private static final Pattern PLACE_SUFFIX = Pattern.compile("(신사|신궁|대사|타이샤|절|사원|공원|정원|성|박물관|미술관|수족관|동물원|시장|거리|타워|전망대)$");
+
+    /**
+     * 사용자가 말한 이름이 이 관광지를 가리키는지 (12-04, 이름으로 도시 전체를 찾을 때). 종류(라벨)로는 맞추지 않는다.
+     * 일본어·영어 이름에 포함되거나, 한국어 이름과 서로 포함 (3자 이상, 끝의 "신사"·"성" 같은 말은 떼고)
+     */
+    static boolean namesPlace(String target, String name, String nameKo, String nameEn) {
+        if (target == null) return false;
+        String t = squeeze(target);
+        String core = PLACE_SUFFIX.matcher(t).replaceFirst("");
+        if (core.length() < 2) return false;   // "신사"·"공원"처럼 종류만 말한 것은 이름이 아니다
+        if (contains(name, t) || contains(nameEn, t) || contains(nameKo, core)) return true;
+        String ko = nameKo == null ? "" : PLACE_SUFFIX.matcher(squeeze(nameKo)).replaceFirst("");
+        return ko.length() >= 3 && core.contains(ko);
     }
 
     /** 공백·대소문자를 무시하고 포함되는지 */

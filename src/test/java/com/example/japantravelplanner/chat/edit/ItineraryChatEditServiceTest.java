@@ -262,6 +262,37 @@ class ItineraryChatEditServiceTest {
         assertThat(reply.assistantMessage().content()).contains("上野恩賜公園 → 하마리큐 정원 (정원 · 대중교통 18분)");
     }
 
+    @Test
+    void 근처_후보에_없는_관광지는_그날_도시_전체에서_이름으로_찾는다() {
+        // 12-04: "니조성을 후시미 이나리로" → 근처 신사 두 곳만 보여주던 것
+        aiSays(command("REPLACE", "D1-3", null, null, "후시미 이나리 신사"));
+        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "東京国立博物館", List.of("박물관"), 4.5, 30000,
+                "주소", "台東区", "p", 35.72, 139.77, 90, new ItineraryResponseDto.TravelDto(LegMode.WALK, 6, 400, true),
+                20, true, true, null);
+        var inari = new AttractionCandidatesResponseDto.CandidateDto(51L, "伏見稲荷大社", List.of("신사"), 4.6, 80000,
+                "주소", "伏見区", "p", 34.97, 135.77, 50, new ItineraryResponseDto.TravelDto(LegMode.TRANSIT, 25, 6000, true),
+                30, true, false, "후시미이나리");
+        when(attractionEditService.candidates(USER_ID, TRIP_ID, 103L))
+                .thenReturn(new AttractionCandidatesResponseDto(103L, false, true, List.of(museum)));
+        ArgumentCaptor<java.util.function.Predicate<com.example.japantravelplanner.attraction.entity.Attraction>> named =
+                ArgumentCaptor.forClass(java.util.function.Predicate.class);
+        when(attractionEditService.candidates(eq(USER_ID), eq(TRIP_ID), eq(103L), named.capture()))
+                .thenReturn(new AttractionCandidatesResponseDto(103L, false, true, List.of(inari)));
+
+        ChatReplyResponseDto reply = service.handle(USER_ID, TRIP_ID, "우에노 공원을 후시미 이나리로");
+
+        assertThat(reply.assistantMessage().content()).contains("上野恩賜公園 → 후시미이나리");
+    }
+
+    @Test
+    void 이름_찾기는_한국어_이름과_끝의_종류_말을_빼고_맞춘다() {
+        assertThat(ItineraryChatEditService.namesPlace("후시미 이나리 신사", "伏見稲荷大社", "후시미이나리", null)).isTrue();
+        assertThat(ItineraryChatEditService.namesPlace("후시미 이나리", "伏見稲荷大社", "후시미 이나리 신사", null)).isTrue();
+        assertThat(ItineraryChatEditService.namesPlace("伏見稲荷", "伏見稲荷大社", null, null)).isTrue();
+        assertThat(ItineraryChatEditService.namesPlace("신사", "八坂神社", "야사카 신사", null)).isFalse();
+        assertThat(ItineraryChatEditService.namesPlace("후시미 이나리", "八坂神社", "야사카 신사", null)).isFalse();
+    }
+
     // ── 거절·안전장치 ──
 
     @Test

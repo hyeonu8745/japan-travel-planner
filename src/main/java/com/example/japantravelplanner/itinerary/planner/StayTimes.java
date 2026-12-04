@@ -27,7 +27,10 @@ public final class StayTimes {
      * 弥山: 모미지다니역 → 로프웨이 약 15분(갈아타기 포함) → 시시이와역에서 산꼭대기까지 걸어서 약 30분, 돌아올 때도 같음
      * + 꼭대기 경치 약 20분 → 약 2시간 (11-29, 로프웨이 안내 기준. 신사에서 로프웨이역까지 이동은 이동 시간으로 따로 계산)
      */
-    static final Map<String, Integer> FIXED_MINUTES = Map.of("弥山山頂展望台", 120);
+    static final Map<String, Integer> FIXED_MINUTES = Map.of("弥山山頂展望台", 120,
+            // 12-04 테마 시설 보충: 해리포터 스튜디오 투어는 보통 3~4시간, 영화마을은 반나절
+            "ワーナー ブラザース スタジオツアー東京 - メイキング・オブ・ハリー・ポッター", 240,
+            "東映太秦映画村", 180);
 
     private static final Map<Set<String>, Integer> RULES = new LinkedHashMap<>();
 

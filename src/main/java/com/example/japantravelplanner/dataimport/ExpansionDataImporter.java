@@ -157,6 +157,33 @@ public class ExpansionDataImporter {
         });
     }
 
+    /** 관광지 더하기 결과: 파일의 관광지 수, 새로 넣은 수, 한국어 이름을 채운 수 */
+    public record AttractionAppendResult(int inFile, int added, int koreanNames) {
+    }
+
+    /**
+     * 관광지만 더한다 (12-04 테마 시설 보충). 아무것도 비우지 않는다: osm_id 가 DB 에 없는 관광지만 넣고,
+     * 이미 있는 관광지는 한국어 이름이 비어 있을 때만 파일의 한국어 이름으로 채운다 (후시미 이나리처럼 이름으로 못 찾던 곳)
+     */
+    public AttractionAppendResult appendAttractions() {
+        Path dir = Path.of(props.getDataDir());
+        List<AttractionRow> rows = read(dir.resolve("clean_attractions.json"), new TypeReference<>() { });
+        return tx.execute(status -> {
+            Set<String> have = new HashSet<>(jdbc.queryForList(
+                    "SELECT osm_id FROM public.attractions WHERE osm_id IS NOT NULL", String.class));
+            List<AttractionRow> fresh = rows.stream().filter(a -> a.osmId() != null && !have.contains(a.osmId())).toList();
+            int added = insertAttractions(fresh);
+            List<Object[]> names = rows.stream()
+                    .filter(a -> a.osmId() != null && a.nameKo() != null && !a.nameKo().isBlank() && have.contains(a.osmId()))
+                    .map(a -> new Object[]{cut(a.nameKo(), 200), a.osmId()}).toList();
+            int named = sum(jdbc.batchUpdate(
+                    "UPDATE public.attractions SET name_ko = ? WHERE osm_id = ? AND name_ko IS NULL", names));
+            log.info("[Import] 관광지 더하기: 파일 {}곳 중 새 관광지 {}곳 넣음 {}, 한국어 이름 {}곳 채움", rows.size(), added,
+                    fresh.stream().map(AttractionRow::name).toList(), named);
+            return new AttractionAppendResult(rows.size(), added, named);
+        });
+    }
+
     /** DB 에 없는 식당만 (파일 안에서 같은 store_id 가 또 나오면 처음 것만) */
     static List<TabelogRow> newRows(List<TabelogRow> rows, Set<String> have) {
         Set<String> seen = new HashSet<>(have);

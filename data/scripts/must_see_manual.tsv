@@ -13,3 +13,12 @@ kawaguchiko	西湖いやしの里根場|根場	이야시노사토	西湖いや�
 kawaguchiko	天上山|カチカチ山|ロープウェイ	가치카치야마 로프웨이	~河口湖~ 富士山パノラマロープウェイ	35.5034	138.7713	way/22735769		VIEW
 nara	東大寺	도다이지	東大寺	34.6890	135.8398	manual/todaiji	Q460367	TEMPLE
 nara	元興寺	간고지	元興寺	34.6779	135.8306	manual/gangoji	Q1203099	TEMPLE
+# 12-04 테마 시설 보충 (OSM 관광지 데이터에 없던 입장권 시설). 좌표는 지도에서 확인한 입구 근처
+nagoya	ジブリパーク	지브리 파크	ジブリパーク	35.1728	137.0895	manual/ghibli-park		THEME
+kyoto	京都水族館	교토 수족관	京都水族館	34.9877	135.7460	manual/kyoto-aquarium		AQUARIUM
+kyoto	東映太秦映画村	도에이 우즈마사 영화마을	東映太秦映画村	35.0166	135.7085	manual/toei-uzumasa		THEME
+tokyo	スタジオツアー東京	해리포터 스튜디오 투어 도쿄	ワーナー ブラザース スタジオツアー東京 - メイキング・オブ・ハリー・ポッター	35.7420	139.6440	manual/wb-studio-tour-tokyo		THEME
+tokyo	サンリオピューロランド	산리오 퓨로랜드	サンリオピューロランド	35.6245	139.4296	manual/sanrio-puroland		THEME
+osaka	ニフレル	니프렐	ニフレル	34.8066	135.5337	manual/nifrel		AQUARIUM
+sapporo	円山動物園	마루야마 동물원	札幌市円山動物園	43.0513	141.3076	manual/maruyama-zoo		ZOO
+kobe	神戸アンパンマンこどもミュージアム	고베 호빵맨 어린이 뮤지엄	神戸アンパンマンこどもミュージアム＆モール	34.6795	135.1833	manual/kobe-anpanman		THEME

@@ -461,7 +461,8 @@ def load_must_manual(path=None):
         c = (line.split("\t") + [""] * 9)[:9]
         rows.append({"city": c[0], "pattern": c[1], "ko": c[2], "manual": True, "pick": {
             "osmId": c[6], "city": c[0], "name": c[3], "nameJa": None, "nameEn": None, "nameKo": c[2],
-            "lat": float(c[4]), "lng": float(c[5]), "wikidata": c[7] or None, "kind": c[8] or "ATTRACTION", "tags": {}}})
+            "lat": float(c[4]), "lng": float(c[5]), "wikidata": c[7] or None, "kind": c[8] or "ATTRACTION", "tags": {},
+            "manual": True}})
     return rows
 
 
@@ -499,7 +500,8 @@ def apply_popular(out, rules, sweep=None, must=None):
     have_osm = {a.get("osmId") for a in out}
     added = upgraded = 0
     for v in sorted(cands, key=lambda x: -x.get("sitelinks", 0)):
-        if v["osmId"] in have_osm or not in_city(v["city"], v["lat"], v["lng"]):
+        # 직접 넣은 줄은 도시 범위를 넘어도 넣는다 (12-04: 지브리 파크는 나고야 중심에서 약 16km)
+        if v["osmId"] in have_osm or (not v.get("manual") and not in_city(v["city"], v["lat"], v["lng"])):
             continue
         old = have_wd.get(v.get("wikidata")) if v.get("wikidata") else None
         if old is not None:
@@ -560,6 +562,9 @@ def apply_must_see(out, rows=None):
         exact = lambda a: any(night_key(n) in row["patterns"] for n in (a["name"], a.get("nameJa"), a.get("nameEn")) if n)
         best = max(cands, key=lambda a: (exact(a), bool(a.get("wikidata")), a.get("popularity") or 0))
         best["mustSee"] = True
+        # 한국어 이름이 없으면 목록의 한국어로 (12-04: 伏見稲荷大社 가 한국어 이름 없이 "후시미 이나리"로 찾을 수 없었다)
+        if not best.get("nameKo") and row.get("ko") and "·" not in row["ko"]:
+            best["nameKo"] = row["ko"]
         best["popularity"] = max(best.get("popularity") or 0, MUST_SEE_FLOOR)
         hit += 1
     return hit, missing
