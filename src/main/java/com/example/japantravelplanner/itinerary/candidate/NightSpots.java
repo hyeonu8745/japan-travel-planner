@@ -84,6 +84,29 @@ public final class NightSpots {
         return isObservatory(attraction) ? Kind.OBSERVATORY : Kind.LIGHT_UP;
     }
 
+    /** 이름으로 정해 둔 대표 야경 명소인지 (浅草寺 경내처럼 문을 닫아도 밖에서 보는 곳) */
+    public static boolean isListed(Attraction attraction) {
+        return attraction != null && REPRESENTATIVE.containsKey(attraction.getName());
+    }
+
+    /**
+     * 그날 밤 야경을 볼 수 있는지 (12-04 동선 점검: 12월에 清水寺 야간 개장(봄·여름·가을 지정일만)을 넣었다).
+     * 야경 정보 글자로 판단한다: 시즌별·지정일 한정·이벤트 기간이면 일정에 자동으로 넣지 않고,
+     * '주말'이면 토·일만, 쉬는 날에 '동절기'면 12~3월, 요일이 적혀 있으면 그 요일은 뺀다. 정보가 없으면 볼 수 있다고 본다
+     */
+    public static boolean openOn(Attraction attraction, java.time.LocalDate date) {
+        if (attraction == null || date == null || attraction.getNightInfo() == null) return true;
+        String hours = attraction.getNightInfo().getHours() == null ? "" : attraction.getNightInfo().getHours();
+        String closed = attraction.getNightInfo().getClosed() == null ? "" : attraction.getNightInfo().getClosed();
+        if (hours.contains("시즌별") || hours.contains("지정일 한정") || hours.contains("이벤트 기간")) return false;
+        java.time.DayOfWeek dow = date.getDayOfWeek();
+        if (hours.contains("주말") && dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY) return false;
+        int month = date.getMonthValue();
+        if (closed.contains("동절기") && (month == 12 || month <= 3)) return false;
+        String[] names = {"월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"};
+        return !closed.contains(names[dow.getValue() - 1]);
+    }
+
     /** 전망대(observation_deck)인지 */
     public static boolean isObservatory(Attraction attraction) {
         if (attraction == null || attraction.typesOrKind() == null) return false;

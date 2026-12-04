@@ -66,8 +66,9 @@ class CafePlannerTest {
         assertThat(cafeStop.arrival()).isAfter(LocalTime.of(14, 35));
         assertThat(result.stops().get(4).arrival()).isAfter(cafeStop.departure());   // 뒤 장소는 카페 뒤로 밀림
         assertThat(result.stops().get(5).arrival()).isEqualTo(LocalTime.of(18, 0));   // 저녁은 그대로
-        verify(finder).findCafe(anyDouble(), anyDouble(), eq(NO_FILTER), eq(Set.of(5L)), any(), eq(List.of(300, 600, 1000)), eq(2500),
-                eq(0.5), eq(3));
+        // 12-04: 앞·중간·뒤 근처에서 찾아 돌아가는 거리로 고른다 (찾을 때마다 후보 5곳)
+        verify(finder, org.mockito.Mockito.atLeastOnce()).findCafe(anyDouble(), anyDouble(), eq(NO_FILTER), eq(Set.of(5L)), any(),
+                eq(List.of(300, 600, 1000)), eq(2500), eq(0.5), eq(5));
     }
 
     @Test

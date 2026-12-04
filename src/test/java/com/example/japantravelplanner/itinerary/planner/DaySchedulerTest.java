@@ -86,7 +86,8 @@ class DaySchedulerTest {
                 new DayMeals(lunch, dinner), window("09:30", "22:00", true, true),
                 HOTEL, transit, 1.0);
 
-        assertThat(names(day)).containsExactly("관광지1", "관광지2", "점심집", "관광지3", "관광지4", "저녁집", "전망대");
+        // 12-04 순서 다듬기: 동쪽 두 곳(2·4)과 서쪽 두 곳(1·3)을 묶는다 (받은 순서 1·2 | 3·4 는 동서를 오간다)
+        assertThat(names(day)).containsExactly("관광지2", "관광지4", "점심집", "관광지1", "관광지3", "저녁집", "전망대");
         assertThat(day.dropped()).isEmpty();
         assertThat(day.warnings()).isEmpty();
 
@@ -138,11 +139,62 @@ class DaySchedulerTest {
                 new DayMeals(lunch, null), window("09:30", "21:00", true, false),
                 HOTEL, transit, 1.0);
 
-        // 점수가 가장 낮은 박물관3이 점심 뒤로 이동, 아무것도 빠지지 않음
-        assertThat(names(day)).containsExactly("박물관1", "박물관2", "점심집", "박물관3");
+        // 점수가 가장 낮은 박물관3이 점심 뒤로 이동, 아무것도 빠지지 않음.
+        // 12-04 순서 다듬기로 가까운 박물관1·3이 점심 뒤에 같이 온다 (박물관2만 동쪽)
+        assertThat(names(day)).containsExactly("박물관2", "점심집", "박물관1", "박물관3");
         assertThat(find(day, StopType.LUNCH).arrival()).isBeforeOrEqualTo(LocalTime.of(13, 30));
         assertThat(day.dropped()).isEmpty();
         assertThat(day.warnings()).isEmpty();
+    }
+
+    @Test
+    void 오후에_멀리_떨어진_곳이_끼어_있으면_가까운_쪽으로_옮겨_왔다_갔다를_없앤다() {
+        // 12-04 동선 점검 (오사카): 海遊館 → 점심 → 通天閣 → 天保山(다시 바다 쪽) → ハルカス
+        ScoredAttraction bay = spot(61, "바다1", "aquarium", 35.6950, 139.6800, 4.8);
+        ScoredAttraction town1 = spot(62, "시내1", "tourist_attraction", 35.6950, 139.7100, 4.6);
+        ScoredAttraction bay2 = spot(63, "바다2", "tourist_attraction", 35.6955, 139.6810, 4.5);
+        ScoredAttraction town2 = spot(64, "시내2", "tourist_attraction", 35.6960, 139.7120, 4.4);
+
+        ScheduledDay day = scheduler.schedule(route(List.of(bay), List.of(town1, bay2, town2), null),
+                new DayMeals(lunch, null), window("09:30", "21:00", true, false),
+                HOTEL, transit, 1.0);
+
+        List<String> order = names(day);
+        assertThat(Math.abs(order.indexOf("바다1") - order.indexOf("바다2"))).isLessThanOrEqualTo(2);   // 점심을 끼고라도 붙어 있다
+        assertThat(Math.abs(order.indexOf("시내1") - order.indexOf("시내2"))).isLessThanOrEqualTo(2);
+        assertThat(find(day, StopType.LUNCH).arrival()).isBeforeOrEqualTo(LocalTime.of(13, 30));
+        assertThat(day.dropped()).isEmpty();
+    }
+
+    @Test
+    void 일찍_닫는_곳은_닫기_전에_가도록_순서를_바꾼다() {
+        // 12-04 영업시간: 16:30 에 닫는 절을 맨 뒤에 두면 18시에 도착했다 (四天王寺)
+        ScoredAttraction museum1 = spot(71, "박물관A", "museum", 35.6926, 139.7008, 4.8);
+        ScoredAttraction museum2 = spot(72, "박물관B", "museum", 35.6938, 139.7046, 4.6);
+        ScoredAttraction temple = spot(73, "일찍닫는절", "buddhist_temple", 35.6930, 139.6995, 4.4);
+        temple.attraction().setOpeningHours("Mo-Su 09:00-12:00");
+
+        ScheduledDay day = scheduler.schedule(route(List.of(museum1, museum2), List.of(temple), null),
+                new DayMeals(lunch, null), window("09:30", "21:00", true, false),
+                HOTEL, transit, 1.0);
+
+        ScheduledStop t = day.stops().stream().filter(s -> s.name().equals("일찍닫는절")).findFirst().orElseThrow();
+        assertThat(t.arrival()).isBeforeOrEqualTo(LocalTime.of(11, 30));
+        assertThat(t.departure()).isBeforeOrEqualTo(LocalTime.of(12, 0));
+        assertThat(day.dropped()).isEmpty();
+    }
+
+    @Test
+    void 영업시간_안에_못_가는_곳은_이유를_붙여_뺀다() {
+        ScoredAttraction early = spot(74, "아침만여는곳", "tourist_attraction", 35.6926, 139.7008, 4.0);
+        early.attraction().setOpeningHours("Mo-Su 06:00-09:00");
+
+        ScheduledDay day = scheduler.schedule(route(List.of(a1), List.of(early), null),
+                new DayMeals(lunch, null), window("09:30", "21:00", true, false),
+                HOTEL, transit, 1.0);
+
+        assertThat(names(day)).doesNotContain("아침만여는곳");
+        assertThat(day.dropped()).extracting(DroppedStop::reason).containsExactly(DropReason.CLOSED_HOURS);
     }
 
     // ── 시간이 모자랄 때 빼기 ──

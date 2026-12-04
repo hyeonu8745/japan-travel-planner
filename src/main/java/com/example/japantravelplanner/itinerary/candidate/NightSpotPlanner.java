@@ -51,6 +51,7 @@ public final class NightSpotPlanner {
                 if (result.containsKey(day.dayNumber()) || !eligible(windows.get(i))) continue;
                 for (ScoredAttraction spot : spots) {
                     if (!day.covers(spot.zone()) || usedSpots.contains(spot.attraction().getId())) continue;
+                    if (!NightSpots.openOn(spot.attraction(), day.date())) continue;   // 그날 야간 개장이 없는 곳 (12-04)
                     int count = kindCount.getOrDefault(NightSpots.kindOf(spot.attraction()), 0);
                     if (count >= MAX_PER_KIND) continue;
                     if (count < bestCount || (count == bestCount && spot.score() > bestSpot.score())) {

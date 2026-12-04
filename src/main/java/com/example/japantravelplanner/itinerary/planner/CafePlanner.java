@@ -1,5 +1,7 @@
 package com.example.japantravelplanner.itinerary.planner;
 
+import com.example.japantravelplanner.global.util.GeoUtils;
+
 import com.example.japantravelplanner.itinerary.meal.FoodFilter;
 import com.example.japantravelplanner.itinerary.meal.Meal;
 import com.example.japantravelplanner.itinerary.meal.RestaurantCandidate;
@@ -50,8 +52,7 @@ public class CafePlanner {
         TravelPoint before = pointOf(stops.get(insertAt - 1));
         TravelPoint after = pointOf(stops.get(insertAt));
         TravelPoint anchor = TravelPoint.midpoint("카페 기준(중간)", before, after);
-        List<RestaurantCandidate> cafes = restaurantFinder.findCafe(anchor.lat(), anchor.lng(), filter, usedRestaurantIds,
-                day.date(), props.getSearchRadii(), props.getMaxYen(), props.getDistancePenalty(), ALTERNATIVES + 1);
+        List<RestaurantCandidate> cafes = cafesBetween(before, after, anchor, filter, usedRestaurantIds, day);
         if (cafes.isEmpty()) {
             log.info("[Cafe] DAY{} 근처 카페 없음", day.dayNumber());
             return day;
@@ -63,7 +64,10 @@ public class CafePlanner {
         for (int i = 0; i < stops.size(); i++) {
             if (i == insertAt) items.add(new RetimeItem(StopType.CAFE, cafePoint, props.getStayMinutes()));
             ScheduledStop s = stops.get(i);
-            items.add(new RetimeItem(s.type(), pointOf(s), s.stayMinutes()));
+            // 영업시간: 카페를 넣어 뒤 관광지가 문 닫은 뒤에 가게 되면 넣지 않는다 (12-04). 야경 장소(저녁 뒤)는 밤 시간이 따로라 빼고
+            var hours = s.type() == StopType.ATTRACTION && i < dinner
+                    ? OpeningHours.on(s.attraction().attraction().getOpeningHours(), day.date()).orElse(null) : null;
+            items.add(new RetimeItem(s.type(), pointOf(s), s.stayMinutes(), hours));
         }
         Retimed retimed = dayScheduler.retime(items, window.start(), window.end(), hotel, options);
         if (retimed.warnings().stream().anyMatch(w -> !day.warnings().contains(w))) {
@@ -84,11 +88,42 @@ public class CafePlanner {
             ScheduledStop s = stops.get(i);
             RetimedStop t = retimed.stops().get(r++);
             result.add(new ScheduledStop(s.type(), s.attraction(), s.meal(), t.arrival(), t.departure(),
-                    s.stayMinutes(), t.waitMinutes(), t.travelIn()));
+                    (int) java.time.Duration.between(t.arrival(), t.departure()).toMinutes(), t.waitMinutes(), t.travelIn()));
         }
         log.info("[Cafe] DAY{} {} {}({})", day.dayNumber(), result.get(insertAt).arrival(),
                 chosen.restaurant().getName(), chosen.restaurant().genreOrBrand());
         return new ScheduledDay(day.dayNumber(), day.date(), day.zone(), List.copyOf(result), day.dropped(), day.warnings());
+    }
+
+    /**
+     * 앞 장소 → 카페 → 다음 장소에서 덜 돌아가는 카페 (12-04 동선 점검, 식당과 같은 규칙).
+     * 앞·뒤·중간 근처에서 찾아 모으고, 기준점 거리 감점을 되돌린 뒤 돌아가는 거리로 감점한다
+     */
+    private List<RestaurantCandidate> cafesBetween(TravelPoint before, TravelPoint after, TravelPoint mid,
+                                                   FoodFilter filter, Set<Long> used, ScheduledDay day) {
+        java.util.Map<Long, RestaurantCandidate> merged = new java.util.LinkedHashMap<>();
+        double direct = GeoUtils.distanceMeters(before.lat(), before.lng(), after.lat(), after.lng());
+        List<TravelPoint> searchAt = direct < 300 ? List.of(mid) : List.of(before, mid, after);
+        for (TravelPoint at : searchAt) {
+            for (RestaurantCandidate c : restaurantFinder.findCafe(at.lat(), at.lng(), filter, used, day.date(),
+                    props.getSearchRadii(), props.getMaxYen(), props.getDistancePenalty(), ALTERNATIVES + 3)) {
+                double detour = c.distanceMeters();
+                if (c.restaurant().getLocation() != null) {
+                    double lat = c.restaurant().getLocation().getY(), lng = c.restaurant().getLocation().getX();
+                    detour = GeoUtils.distanceMeters(before.lat(), before.lng(), lat, lng)
+                            + GeoUtils.distanceMeters(lat, lng, after.lat(), after.lng()) - direct;
+                }
+                double score = c.score() + c.distanceMeters() / 1000.0 * props.getDistancePenalty()
+                        - Math.max(0, detour) / 1000.0 * props.getDistancePenalty();
+                RestaurantCandidate old = merged.get(c.restaurant().getId());
+                if (old == null || score > old.score()) {
+                    merged.put(c.restaurant().getId(), new RestaurantCandidate(c.restaurant(), c.distanceMeters(), score, c.budgetRelaxed()));
+                }
+            }
+        }
+        List<RestaurantCandidate> ranked = new ArrayList<>(merged.values());
+        ranked.sort(java.util.Comparator.comparingDouble(RestaurantCandidate::score).reversed());
+        return ranked.stream().limit(ALTERNATIVES + 1).toList();
     }
 
     /** 끼워 넣을 자리 (그 앞 항목을 떠나는 시각이 earliest~latest 사이, preferred에 가장 가까운 곳). 없으면 -1 */

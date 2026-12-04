@@ -56,13 +56,14 @@ public class RouteOptimizer {
                              ScoredAttraction night, Set<Long> reserved, int limit, boolean withSpares) {
         // ① 낮 후보: 야경 장소와 다른 날 야경 장소를 빼고, 야경이 전망대면 다른 전망대도 뺀다
         //    (예비로 두면 빈 시간 채우기에서 다시 낮에 들어가 낮·밤 모두 전망대가 된다)
-        boolean observatoryNight = night != null && NightSpots.isObservatory(night.attraction());
+        // 12-04 동선 점검: 산 전망대(摩耶山 掬星台 낮 → 六甲山 天覧台 야경)도 같은 전망대 반복이라 뺀다 (야경 종류 '전망대')
+        boolean observatoryNight = night != null && isLookout(night.attraction());
         List<ScoredAttraction> pool = new ArrayList<>();
         for (ScoredAttraction c : day.candidates()) {
             Long id = c.attraction().getId();
             if (night != null && id.equals(night.attraction().getId())) continue;
             if (reserved.contains(id)) continue;
-            if (observatoryNight && NightSpots.isObservatory(c.attraction())) continue;
+            if (observatoryNight && isLookout(c.attraction())) continue;
             pool.add(c);
         }
         if (pool.isEmpty() && night == null) {
@@ -108,6 +109,11 @@ public class RouteOptimizer {
                 names(route.morning()), names(route.afternoon()),
                 night == null ? "-" : night.attraction().getName(), total);
         return route;
+    }
+
+    /** 건물 전망대이거나 야경 종류가 전망대인 곳 (산 전망대 포함) */
+    static boolean isLookout(com.example.japantravelplanner.attraction.entity.Attraction a) {
+        return NightSpots.isObservatory(a) || NightSpots.kindOf(a) == NightSpots.Kind.OBSERVATORY;
     }
 
     /**

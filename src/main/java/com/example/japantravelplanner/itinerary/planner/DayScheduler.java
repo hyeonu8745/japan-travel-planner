@@ -53,8 +53,16 @@ public class DayScheduler {
      * (빈 시간을 채우려고 왔던 길을 되돌아가는 곳을 넣지 않게)
      */
     static final int MAX_FILL_DETOUR_MINUTES = 15;
+    /** 빈 시간 채우기로 하루 이동이 이보다 늘면 넣지 않는다 */
+    static final int MAX_FILL_DETOUR_METERS = 2500;
 
     private static final int MAX_REPAIRS = 40;
+    /** 닫기 이 시간 전에는 들어가야 본다 (12-04 영업시간) */
+    static final int MIN_OPEN_VISIT_MINUTES = 30;
+    /** 뺀 곳을 다시 넣을 때 하루 이동이 이보다 늘면 넣지 않는다 */
+    static final int RESTORE_MAX_EXTRA_METERS = 4000;
+    /** 순서를 그대로 두고 시각만 다시 계산할 때 영업시간을 넘긴 곳이 있으면 */
+    public static final String CLOSED_WARNING = "문 닫는 시간을 넘겨 도착하는 곳이 있어요.";
 
     private final TravelTimeService travelTimeService;
 
@@ -75,10 +83,10 @@ public class DayScheduler {
         points.add(hotel);
         Plan plan = new Plan();
         for (ScoredAttraction a : route.morning()) {
-            plan.morning.add(attractionItem(a, points, stayMultiplier));
+            plan.morning.add(attractionItem(a, points, stayMultiplier, day.date()));
         }
         for (ScoredAttraction a : route.afternoon()) {
-            plan.afternoon.add(attractionItem(a, points, stayMultiplier));
+            plan.afternoon.add(attractionItem(a, points, stayMultiplier, day.date()));
         }
         plan.lunch = mealItem(StopType.LUNCH, meals.lunch(), points, stayMultiplier, warnings);
         plan.dinner = mealItem(StopType.DINNER, meals.dinner(), points, stayMultiplier, warnings);
@@ -93,7 +101,7 @@ public class DayScheduler {
 
         List<Item> spares = new ArrayList<>();
         for (ScoredAttraction a : route.spares()) {
-            spares.add(attractionItem(a, points, stayMultiplier));
+            spares.add(attractionItem(a, points, stayMultiplier, day.date()));
         }
 
         // 점심 식당이 그날 관광지 어디와도 멀면(섬·산처럼 근처에 식당이 없어 숙소 쪽에서 먹는 날)
@@ -118,6 +126,19 @@ public class DayScheduler {
                 plan = moveLowestMorningToAfternoon(plan, ctx);
                 continue;
             }
+            // 영업시간 밖 관광지: 순서를 바꿔서 맞출 수 있으면 바꾸고, 안 되면 그곳을 뺀다
+            if (sim.closed > 0) {
+                Plan reordered = reorderForHours(plan, sim, ctx, lateLunch);
+                if (reordered != null) {
+                    plan = reordered;
+                    continue;
+                }
+                Plan next = dropClosed(plan, sim, dropped, droppedItems);
+                if (next != null) {
+                    plan = next;
+                    continue;
+                }
+            }
             if (sim.dinnerLate || sim.endExceeded) {
                 Plan next = dropOne(plan, sim, ctx, dropped, droppedItems);
                 if (next != null) {
@@ -136,6 +157,9 @@ public class DayScheduler {
             plan = fillIdleTime(plan, spares, ctx);
         }
 
+        // ③-1 순서 다듬기: 넣고·빼고·되돌리는 동안 생긴 왔다 갔다를 이동이 줄어드는 쪽으로 (12-04 동선 점검)
+        plan = tidyOrder(plan, ctx, lateLunch);
+
         // ④ 결과
         Sim finalSim = simulate(plan, ctx);
         if (finalSim.lunchLate) warnings.add("점심 시간이 " + toTime(ctx.lunchLatest) + "을 넘겼어요.");
@@ -144,7 +168,7 @@ public class DayScheduler {
 
         List<ScheduledStop> stops = finalSim.timed.stream()
                 .map(t -> new ScheduledStop(t.item.type, t.item.attraction, t.item.meal,
-                        toTime(t.arrival), toTime(t.departure), t.item.stay, t.waited, t.leg))
+                        toTime(t.arrival), toTime(t.departure), t.departure - t.arrival, t.waited, t.leg))
                 .toList();
 
         log.info("[Schedule] DAY{} {} / 빠진 곳 {} / {}", day.dayNumber(), day.zone().getLabel(),
@@ -156,7 +180,12 @@ public class DayScheduler {
     // ── 순서는 그대로 두고 시각만 다시 계산 (식당 교체용) ──
 
     /** 다시 계산할 항목. point는 이동 시간 계산에 쓸 좌표, stayMinutes는 이미 정해진 체류 시간 */
-    public record RetimeItem(StopType type, TravelPoint point, int stayMinutes) {
+    public record RetimeItem(StopType type, TravelPoint point, int stayMinutes, List<OpeningHours.Interval> hours) {
+
+        /** 영업시간 모름 */
+        public RetimeItem(StopType type, TravelPoint point, int stayMinutes) {
+            this(type, point, stayMinutes, null);
+        }
     }
 
     /** 다시 계산된 시각 (입력 항목과 같은 순서) */
@@ -180,7 +209,9 @@ public class DayScheduler {
         for (RetimeItem item : items) {
             int index = points.size();
             points.add(item.point());
-            sequence.add(new Item(item.type(), null, null, index, item.stayMinutes(), 0));
+            Item it = new Item(item.type(), null, null, index, item.stayMinutes(), 0);
+            it.hours = item.hours();
+            sequence.add(it);
         }
 
         Sim sim = simulateSequence(sequence, context(points, options, toMinutes(windowStart), toMinutes(windowEnd),
@@ -190,6 +221,7 @@ public class DayScheduler {
         if (sim.lunchLate) warnings.add("점심 시간이 13:30을 넘겼어요.");
         if (sim.dinnerLate) warnings.add("저녁 시간이 20:00을 넘겼어요.");
         if (sim.endExceeded) warnings.add("일정이 " + windowEnd + "을 넘겨 끝나요.");
+        if (sim.closed > 0) warnings.add(CLOSED_WARNING);
 
         List<RetimedStop> stops = sim.timed.stream()
                 .map(t -> new RetimedStop(toTime(t.arrival), toTime(t.departure), t.waited, t.leg))
@@ -222,6 +254,7 @@ public class DayScheduler {
         List<Timed> timed = new ArrayList<>();
         boolean lunchLate = false;
         boolean dinnerLate = false;
+        int closed = 0;
         int now = ctx.start;
         int prev = 0;
         int walked = 0;
@@ -245,11 +278,22 @@ public class DayScheduler {
             }
 
             int departure = begin + item.stay;
+            if (item.hours != null) {
+                // 영업시간: 열기 전이면 기다리고, 닫기 MIN_OPEN_VISIT 분 전까지 못 들어가면 문제, 닫는 시각에는 나온다
+                OpeningHours.Interval open = item.hours.stream()
+                        .filter(h -> h.close() - MIN_OPEN_VISIT_MINUTES >= arrive).findFirst().orElse(null);
+                if (open == null) {
+                    closed++;
+                } else {
+                    begin = Math.max(arrive, open.open());
+                    departure = Math.min(begin + item.stay, open.close());
+                }
+            }
             timed.add(new Timed(item, begin, begin - arrive, departure, leg));
             now = departure;
             prev = item.pointIndex;
         }
-        return new Sim(timed, lunchLate, dinnerLate, now > ctx.end, now);
+        return new Sim(timed, lunchLate, dinnerLate, now > ctx.end, now, closed);
     }
 
     // ── 고치기 ──
@@ -314,7 +358,11 @@ public class DayScheduler {
             for (Item item : List.copyOf(remaining)) {
                 Plan best = null;
                 int bestEnd = Integer.MAX_VALUE;
+                int baseMeters = routeMeters(plan, ctx);
                 for (Plan trial : insertions(plan, item)) {
+                    // 멀리 떨어진 곳을 되돌려 넣지 않는다 (12-04: 우메다 저녁에 天保山 왕복 15km)
+                    // 하루가 비어 있으면 거리 상관없이 (혼자 들어가는 곳이라도 있는 게 낫다)
+                    if (!plan.attractions().isEmpty() && routeMeters(trial, ctx) - baseMeters > RESTORE_MAX_EXTRA_METERS) continue;
                     Sim sim = simulate(trial, ctx);
                     if (sim.problems() == 0 && !sim.lunchLate && sim.end < bestEnd) {
                         bestEnd = sim.end;
@@ -328,7 +376,9 @@ public class DayScheduler {
                     for (Item weak : ascendingByScore(plan.attractions())) {
                         if (isMustSee(weak)) continue;
                         Plan base = plan.without(weak);
+                        int weakBase = routeMeters(base, ctx);
                         for (Plan trial : insertions(base, item)) {
+                            if (!base.attractions().isEmpty() && routeMeters(trial, ctx) - weakBase > RESTORE_MAX_EXTRA_METERS) continue;
                             Sim sim = simulate(trial, ctx);
                             if (sim.problems() == 0 && !sim.lunchLate && sim.end < bestEnd) {
                                 bestEnd = sim.end;
@@ -345,7 +395,8 @@ public class DayScheduler {
                     plan = best;
                     remaining.remove(item);
                     String name = item.attraction.attraction().getName();
-                    dropped.removeIf(d -> d.name().equals(name) && d.reason() == DropReason.TIME_SHORTAGE);
+                    dropped.removeIf(d -> d.name().equals(name)
+                            && (d.reason() == DropReason.TIME_SHORTAGE || d.reason() == DropReason.CLOSED_HOURS));
                     if (swappedOut != null) {
                         dropped.add(new DroppedStop(swappedOut.attraction.attraction().getName(), DropReason.TIME_SHORTAGE));
                     }
@@ -408,11 +459,14 @@ public class DayScheduler {
 
             Plan best = null;
             int bestTravel = Integer.MAX_VALUE;
+            int baseMeters = routeMeters(plan, ctx);
             for (int position = 0; position <= plan.afternoon.size(); position++) {
                 Plan trial = plan.withAfternoonInserted(spare, position);
                 Sim sim = simulate(trial, ctx);
+                // 12-04: 분 추정만 보면 7km 떨어진 곳(天保山)도 15분 안으로 잡혀 저녁 전에 왕복했다 → 거리도 본다
                 boolean ok = sim.problems() == 0 && !sim.lunchLate && sim.dinnerWait() < current.dinnerWait()
-                        && sim.travelMinutes() - current.travelMinutes() <= MAX_FILL_DETOUR_MINUTES;
+                        && sim.travelMinutes() - current.travelMinutes() <= MAX_FILL_DETOUR_MINUTES
+                        && routeMeters(trial, ctx) - baseMeters <= MAX_FILL_DETOUR_METERS;
                 if (ok && sim.travelMinutes() < bestTravel) {
                     bestTravel = sim.travelMinutes();
                     best = trial;
@@ -424,6 +478,184 @@ public class DayScheduler {
             }
         }
         return plan;
+    }
+
+    /**
+     * 관광지 하나를 다른 자리(오전·오후 어디든)로 옮기거나 같은 쪽 두 곳을 바꿔서 하루 이동 거리(숙소로 돌아가는 길 포함)가
+     * 300m 넘게 줄면 바꾼다. 시간 문제(저녁 지연·하루 초과)가 늘거나 점심이 늦어지면 바꾸지 않는다. 더 줄지 않을 때까지 반복.
+     * 12-04 동선 점검: 넣을 자리를 '하루가 가장 일찍 끝나는 곳'으로 고르면 18시 저녁 대기 때문에 여러 자리가 같아
+     * 맨 앞 자리에 들어갔다 (海遊館 → 점심 → 通天閣 → 天保山(다시 바다 쪽) → ハルカス).
+     * 늦은 점심 날(섬에서 나와 먹는 날)은 점심을 넘겨 옮기지 않는다
+     */
+    private Plan tidyOrder(Plan plan, Context ctx, boolean lateLunch) {
+        Sim current = simulate(plan, ctx);
+        int currentCost = routeMeters(plan, ctx);
+        for (int round = 0; round < TIDY_ROUNDS; round++) {
+            Plan best = null;
+            Sim bestSim = null;
+            int bestCost = currentCost - TIDY_MIN_GAIN_METERS;
+            for (Plan trial : rearrangements(plan, lateLunch)) {
+                Sim sim = simulate(trial, ctx);
+                if (sim.problems() > current.problems() || lunchWorse(sim, current, ctx)) continue;
+                if (sim.endExceeded && !current.endExceeded) continue;
+                // 식사 시간을 기다리며 버리는 시간이 늘면 안 된다 (09:30 출발 → 점심집 앞에서 11:30까지 대기)
+                if (sim.mealWait() > current.mealWait() + TIDY_MAX_EXTRA_WAIT_MINUTES) continue;
+                // 아침 관광을 오후로 다 옮겨 09:50 부터 점심집 앞에서 기다리는 순서는 안 된다 (저녁 전 대기가 줄어도)
+                if (sim.lunchWait() > current.lunchWait() + TIDY_MAX_EXTRA_WAIT_MINUTES) continue;
+                int cost = routeMeters(trial, ctx);
+                if (cost < bestCost) {
+                    best = trial;
+                    bestSim = sim;
+                    bestCost = cost;
+                }
+            }
+            if (best == null) break;
+            plan = best;
+            current = bestSim;
+            currentCost = bestCost;
+        }
+        return plan;
+    }
+
+    static final int TIDY_ROUNDS = 6;
+    /** 순서를 바꿔 식사 대기가 이보다 많이 늘면 바꾸지 않는다 */
+    static final int TIDY_MAX_EXTRA_WAIT_MINUTES = 15;
+    /** 영업시간에 맞추려고 순서를 바꿀 때 점심 대기가 이보다 많이 늘면 그 순서는 쓰지 않는다 (그때는 그곳을 뺀다) */
+    static final int HOURS_MAX_EXTRA_LUNCH_WAIT_MINUTES = 45;
+    /** 이만큼은 줄어야 바꾼다 (작은 차이로 순서가 흔들리지 않게) */
+    static final int TIDY_MIN_GAIN_METERS = 300;
+
+    /**
+     * 하루 이동 거리: 구간 거리 합 + 마지막 장소에서 출발점(숙소·도착역)으로 돌아가는 길.
+     * 분이 아니라 거리로 본다: 대중교통 추정 분(기본 8분 + 거리)은 먼 곳을 먼저 갔다 되돌아오는 순서를
+     * 더 짧게 보기도 해서 (숙소 → 2번째 → 3번째 → 1번째) 동선 다듬기 기준으로는 맞지 않다
+     */
+    private static int routeMeters(Plan plan, Context ctx) {
+        int total = 0, prev = 0;
+        for (Item item : plan.sequence()) {
+            total += ctx.matrix.get(prev, item.pointIndex).distanceMeters();
+            prev = item.pointIndex;
+        }
+        return total + (prev == 0 ? 0 : ctx.matrix.get(prev, 0).distanceMeters());
+    }
+
+    /** 관광지 하나 옮기기(모든 자리)와 같은 쪽 두 곳 바꾸기 */
+    private static List<Plan> rearrangements(Plan plan, boolean lateLunch) {
+        List<Plan> result = new ArrayList<>();
+        for (Item item : plan.attractions()) {
+            Plan base = plan.without(item);
+            boolean inMorning = plan.morning.contains(item);
+            for (int i = 0; i <= base.morning.size(); i++) {
+                if (lateLunch && !inMorning) break;
+                Plan p = base.copy();
+                p.morning.add(i, item);
+                result.add(p);
+            }
+            if (base.lunch != null || !inMorning) {
+                for (int i = 0; i <= base.afternoon.size(); i++) {
+                    if (lateLunch && inMorning) break;
+                    result.add(base.withAfternoonInserted(item, i));
+                }
+            }
+        }
+        // 붙어 있는 두 곳을 같이 옮기기 (한 곳씩 옮기면 중간이 더 길어져서 못 넘는 경우: 海遊館·天保山 을 같이 오전으로)
+        List<Item> seq = plan.attractions();
+        for (int i = 0; i + 1 < seq.size(); i++) {
+            Item x = seq.get(i), y = seq.get(i + 1);
+            boolean sameSide = plan.morning.contains(x) == plan.morning.contains(y);
+            if (!sameSide) continue;
+            Plan base = plan.without(x).without(y);
+            boolean inMorning = plan.morning.contains(x);
+            for (int k = 0; k <= base.morning.size(); k++) {
+                if (lateLunch && !inMorning) break;
+                Plan p = base.copy();
+                p.morning.add(k, y);
+                p.morning.add(k, x);
+                result.add(p);
+            }
+            if (base.lunch != null || !inMorning) {
+                for (int k = 0; k <= base.afternoon.size(); k++) {
+                    if (lateLunch && inMorning) break;
+                    Plan p = base.copy();
+                    p.afternoon.add(k, y);
+                    p.afternoon.add(k, x);
+                    result.add(p);
+                }
+            }
+        }
+        for (List<Item> side : List.of(plan.morning, plan.afternoon)) {
+            boolean morning = side == plan.morning;
+            for (int i = 0; i < side.size(); i++) {
+                for (int j = i + 1; j < side.size(); j++) {
+                    Plan p = plan.copy();
+                    List<Item> list = morning ? p.morning : p.afternoon;
+                    Item t = list.get(i);
+                    list.set(i, list.get(j));
+                    list.set(j, t);
+                    result.add(p);
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 점심이 더 나빠지는지: 점심 마감(13:30, 늦은 점심 날은 16:00)을 새로 넘기거나, 이미 넘긴 날은 더 늦어지면.
+     * 12-04: 12:55 출발 날 점심이 13:31 로 1분 늦자 '이미 늦었으니' 관광지 둘을 점심 앞으로 옮겨 16:31 점심이 됐다
+     */
+    private static boolean lunchWorse(Sim trial, Sim current, Context ctx) {
+        if (!trial.lunchLate) return false;
+        if (!current.lunchLate) return true;
+        return trial.lunchBegin() > Math.max(current.lunchBegin(), ctx.lunchLatest);
+    }
+
+    /** 영업시간 밖 관광지가 줄어드는 순서 바꾸기 중 이동이 가장 짧은 것 (점심이 새로 늦어지면 안 됨). 없으면 null */
+    private Plan reorderForHours(Plan plan, Sim current, Context ctx, boolean lateLunch) {
+        Plan best = null;
+        int bestProblems = current.problems();
+        int bestCost = Integer.MAX_VALUE;
+        List<Plan> trials = new ArrayList<>();
+        for (Plan trial : rearrangements(plan, lateLunch)) {
+            Sim sim = simulate(trial, ctx);
+            if (sim.lunchLate && !current.lunchLate && !lateLunch && sim.problems() < current.problems()) {
+                // 일찍 닫는 곳을 앞으로 당기면 점심이 늦어질 때: 다른 오전 관광지 하나를 점심 뒤로 같이 옮겨 본다
+                for (Item m : trial.morning) {
+                    Plan base = trial.without(m);
+                    for (int i = 0; i <= base.afternoon.size(); i++) trials.add(base.withAfternoonInserted(m, i));
+                }
+                continue;
+            }
+            trials.add(trial);
+        }
+        for (Plan trial : trials) {
+            Sim sim = simulate(trial, ctx);
+            if (lunchWorse(sim, current, ctx)) continue;
+            if (sim.lunchWait() > current.lunchWait() + HOURS_MAX_EXTRA_LUNCH_WAIT_MINUTES) continue;
+            int problems = sim.problems();
+            if (problems > bestProblems || (problems == bestProblems && best == null)) continue;
+            int cost = routeMeters(trial, ctx);
+            if (problems < bestProblems || cost < bestCost) {
+                best = trial;
+                bestProblems = problems;
+                bestCost = cost;
+            }
+        }
+        return best;
+    }
+
+    /** 영업시간 안에 못 들르는 관광지 중 점수가 가장 낮은 곳을 뺀다 */
+    private Plan dropClosed(Plan plan, Sim sim, List<DroppedStop> dropped, List<Item> droppedItems) {
+        Item worst = null;
+        for (Timed t : sim.timed) {
+            if (t.item.type != StopType.ATTRACTION || t.item.hours == null) continue;
+            boolean inside = t.item.hours.stream().anyMatch(h -> h.close() - MIN_OPEN_VISIT_MINUTES >= t.arrival - t.waited);
+            if (inside) continue;
+            if (worst == null || t.item.score < worst.score) worst = t.item;
+        }
+        if (worst == null) return null;
+        dropped.add(new DroppedStop(worst.attraction.attraction().getName(), DropReason.CLOSED_HOURS));
+        if (worst != plan.night) droppedItems.add(worst);
+        return plan.without(worst);
     }
 
     /** 두 시뮬레이션 중 나은 쪽 (문제 수가 적고, 같으면 일찍 끝나는 쪽) */
@@ -444,10 +676,19 @@ public class DayScheduler {
 
     /** 관광지 → 시뮬레이션 항목 (이동 표에 위치를 더하고 체류 시간은 여행 속도 배율로) */
     private static Item attractionItem(ScoredAttraction a, List<TravelPoint> points, double multiplier) {
+        return attractionItem(a, points, multiplier, null);
+    }
+
+    /** 그날 영업시간도 붙인다 (모르면 제한 없음) */
+    private static Item attractionItem(ScoredAttraction a, List<TravelPoint> points, double multiplier, java.time.LocalDate date) {
         int index = points.size();
         points.add(new TravelPoint(a.attraction().getName(), a.lat(), a.lng()));
         int stay = StayTimes.of(a.attraction(), multiplier);
-        return new Item(StopType.ATTRACTION, a, null, index, stay, a.score());
+        Item item = new Item(StopType.ATTRACTION, a, null, index, stay, a.score());
+        // 대표 야경 명소(浅草寺 등 경내·거리)는 본당이 닫아도 밖에서 보니 영업시간을 보지 않는다
+        boolean openAfterHours = com.example.japantravelplanner.itinerary.candidate.NightSpots.isListed(a.attraction());
+        item.hours = date == null || openAfterHours ? null : OpeningHours.on(a.attraction().getOpeningHours(), date).orElse(null);
+        return item;
     }
 
     /** 저녁 뒤 야경 장소 (체류 시간이 낮과 다르다: StayTimes.nightBaseOf) */
@@ -455,7 +696,24 @@ public class DayScheduler {
         int index = points.size();
         points.add(new TravelPoint(a.attraction().getName(), a.lat(), a.lng()));
         int stay = StayTimes.scaled(StayTimes.nightBaseOf(a.attraction().typesOrKind()), multiplier);
-        return new Item(StopType.ATTRACTION, a, null, index, stay, a.score());
+        Item item = new Item(StopType.ATTRACTION, a, null, index, stay, a.score());
+        item.hours = nightHours(a.attraction());
+        return item;
+    }
+
+    /**
+     * 야경 장소의 밤 영업시간 ("10:00-21:00 (마지막 입장 20:30)" → 10:00~21:00. 닫기 30분 전까지 들어가야 하는 규칙은 낮과 같다).
+     * '상시 개방'·'일몰~' 처럼 시각으로 시작하지 않으면 모름 (12-04: 21:00 에 닫는 スカイガーデン 에 20:32 도착해 80분)
+     */
+    static List<OpeningHours.Interval> nightHours(com.example.japantravelplanner.attraction.entity.Attraction a) {
+        if (a.getNightInfo() == null || a.getNightInfo().getHours() == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d{1,2}):(\\d{2})\\s*-\\s*(\\d{1,2}):(\\d{2})")
+                .matcher(a.getNightInfo().getHours().trim());
+        if (!m.find()) return null;
+        int open = Integer.parseInt(m.group(1)) * 60 + Integer.parseInt(m.group(2));
+        int close = Integer.parseInt(m.group(3)) * 60 + Integer.parseInt(m.group(4));
+        if (close <= open) close += 24 * 60;
+        return List.of(new OpeningHours.Interval(open, close));
     }
 
     /** 끼니가 없거나(시간대 없음) 식당 후보가 없으면 null */
@@ -504,6 +762,8 @@ public class DayScheduler {
         final int pointIndex;
         final int stay;
         final double score;
+        /** 그날 여는 시간 (null = 모름, 빈 목록 = 쉬는 날). 낮 관광지만 */
+        List<OpeningHours.Interval> hours;
 
         Item(StopType type, ScoredAttraction attraction, PlannedMeal meal, int pointIndex, int stay, double score) {
             this.type = type;
@@ -571,11 +831,27 @@ public class DayScheduler {
     private record Timed(Item item, int arrival, int waited, int departure, TravelLeg leg) {
     }
 
-    private record Sim(List<Timed> timed, boolean lunchLate, boolean dinnerLate, boolean endExceeded, int end) {
+    private record Sim(List<Timed> timed, boolean lunchLate, boolean dinnerLate, boolean endExceeded, int end, int closed) {
 
-        /** 관광지를 빼서 고칠 수 있는 문제의 수 (점심 지연은 옮겨서 고치므로 제외) */
+        /** 관광지를 빼서 고칠 수 있는 문제의 수 (점심 지연은 옮겨서 고치므로 제외). 영업시간 밖 관광지 수 포함 */
         int problems() {
-            return (dinnerLate ? 1 : 0) + (endExceeded ? 1 : 0);
+            return (dinnerLate ? 1 : 0) + (endExceeded ? 1 : 0) + closed;
+        }
+
+        /** 점심 시간대를 기다린 시간 */
+        int lunchWait() {
+            return timed.stream().filter(t -> t.item.type == StopType.LUNCH).mapToInt(Timed::waited).sum();
+        }
+
+        /** 점심 시작 시각 (분, 점심이 없으면 0) */
+        int lunchBegin() {
+            return timed.stream().filter(t -> t.item.type == StopType.LUNCH).mapToInt(Timed::arrival).findFirst().orElse(0);
+        }
+
+        /** 점심·저녁 시간대를 기다린 시간 합 */
+        int mealWait() {
+            return timed.stream().filter(t -> t.item.type == StopType.LUNCH || t.item.type == StopType.DINNER)
+                    .mapToInt(Timed::waited).sum();
         }
 
         /** 저녁 시간대를 기다린 시간 (저녁이 없으면 0) */
