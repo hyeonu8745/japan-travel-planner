@@ -122,6 +122,27 @@ class ChatServiceTest {
         assertThat(input.getValue()).contains("AI: 안녕하세요! TabiMate예요.");
     }
 
+    @Test
+    void 취향_대화의_구글_지도_링크는_장소_이름으로_AI에_주고_일정_뒤에_물을_표시를_남긴다() {
+        // 12-04: 취향 대화에서 준 지브리 파크 링크를 AI 가 읽지 못해 일정에도, 수정 채팅에도 남지 않았다
+        when(chatMessageRepository.existsByTripId(TRIP_ID)).thenReturn(true);
+        when(editChat.wishLink(eq(USER_ID), any(), eq("여기 꼭 가고 싶어요 https://maps.app.goo.gl/NK9")))
+                .thenReturn(new com.example.japantravelplanner.chat.edit.ItineraryChatEditService.WishLink(
+                        "여기 꼭 가고 싶어요 [링크 장소: 지브리 파크]", "{\"kind\":\"WISH_LINK\"}", "지브리 파크", null));
+        when(openAiClient.generateJson(any(), anyString(), anyString(), anyMap()))
+                .thenReturn(ai("지브리 파크 좋네요! 먹고 싶은 음식이 있으세요?", false));
+
+        var response = service.sendMessage(USER_ID, TRIP_ID, "여기 꼭 가고 싶어요 https://maps.app.goo.gl/NK9");
+
+        ArgumentCaptor<String> input = ArgumentCaptor.forClass(String.class);
+        verify(openAiClient).generateJson(any(), anyString(), input.capture(), anyMap());
+        assertThat(input.getValue()).contains("[링크 장소: 지브리 파크]").doesNotContain("maps.app.goo.gl");
+        assertThat(response.assistantMessage().content()).contains("'지브리 파크' 링크를 확인했어요");
+        List<ChatMessage> saved = savedMessages();
+        assertThat(saved.get(0).getContent()).contains("maps.app.goo.gl");   // 사용자 말은 그대로 기록
+        assertThat(saved.get(1).getPendingEdit()).contains("WISH_LINK");
+    }
+
     // ── 대화를 끊지 않기 ──
 
     @Test

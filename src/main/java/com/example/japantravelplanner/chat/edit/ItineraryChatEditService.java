@@ -219,6 +219,7 @@ public class ItineraryChatEditService {
             // 후보를 찾다가 수정 서비스가 거절한 경우도 오류 응답이 아니라 채팅 답으로 (사용자 말도 기록에 남는다)
             outcome = Outcome.reply(e.getMessage());
         }
+        outcome = keepLinkPending(snapshot.pending(), command, outcome);
         Outcome reply = outcome;
         return writeTransaction.execute(status -> save(tripId, content, reply));
     }
@@ -233,6 +234,13 @@ public class ItineraryChatEditService {
                 && snapshot.pending().day() == null && content != null) {
             Matcher day = DAY_ONLY.matcher(content.strip());
             if (day.matches()) command = new EditCommand("ADD", null, null, Integer.parseInt(day.group(2)), null, null, null, "");
+        }
+        // 링크 장소를 기다리는 중 "지브리 파크만 그날 갔다 올거야", "2일차는 거기만" → 그날을 링크 장소 하나로 (12-04)
+        if (command == null && isLinkPending(snapshot.pending()) && content != null && LINK_ONLY_PENDING.matcher(content).find()
+                && !DELETE_WORDS.matcher(content).find()) {
+            Matcher dm = DAY_IN_TEXT.matcher(content);
+            Integer day = dm.find() ? Integer.valueOf(dm.group(1)) : null;
+            command = new EditCommand("ONLY_LINK", null, null, day, null, null, null, "");
         }
         if (command == null) command = stayCommand(snapshot, content);
         if (command == null) command = serverReply(snapshot, content);
@@ -313,6 +321,15 @@ public class ItineraryChatEditService {
         Integer named = ("REPLACE".equals(intent) || "ADD".equals(intent) || "CHOOSE".equals(intent))
                 && samePlaceAsPending(snapshot, pending, command) ? optionNamed(pending, command.target()) : null;
         if (named != null) return choose(userId, tripId, snapshot, pending, named);
+        // 링크 장소 하나만 가는 날 (12-04): 날은 이번 말 → 링크를 넣으려던 날 순서로
+        if (isLinkPending(pending) && ("ONLY_LINK".equals(intent)
+                || ("ONLY".equals(intent) && (command.target() == null || sameName(command.target(), linkName(pending)))))) {
+            Integer day = command.day() != null ? command.day() : pending.day();
+            if (day == null || snapshot.day(day) == null) {
+                return Outcome.reply("'" + linkName(pending) + "'만 가는 날로 바꿀게요. 몇 일차인가요? (예: \"2일차\")", pending);
+            }
+            return proposeLinkOnly(snapshot, pending.items().get(0), day, linkName(pending), "");
+        }
         // 링크 장소를 넣을 날·자리를 들었으면 (11-30)
         if (pending != null && PendingEdit.ADD_LINK.equals(pending.kind()) && ("ADD".equals(intent) || "CONFIRM".equals(intent)
                 || "MOVE".equals(intent)) && (command.day() != null || pending.day() != null)) {
@@ -1114,9 +1131,8 @@ public class ItineraryChatEditService {
             return Outcome.reply("'" + name + "'은(는) 일정에 넣을 수 없어요: " + String.join(", ", link.check().blocks()));
         }
         String kind = link.check().kind() != null ? link.check().kind() : place.type();
-        String key = place.id() != null ? (PlaceItem_ATTRACTION.equals(kind) ? "A:" : "R:") + place.id() : "G:" + place.placeId();
         String warn = link.check().warnings().isEmpty() ? "" : "\n참고: " + String.join(" ", link.check().warnings());
-        PendingEdit.Item item = new PendingEdit.Item("LINK", 0, key, null, null, place.id(), kind, name + warn);
+        PendingEdit.Item item = linkItem(link);
 
         // 링크 말고 남은 말 → 명령 (날·바꿀 항목)
         String rest = URL.matcher(content).replaceAll(" ").strip();
@@ -1145,6 +1161,117 @@ public class ItineraryChatEditService {
         PendingEdit pending = new PendingEdit(PendingEdit.ADD_LINK, snapshot.version(), null, null, null, null, List.of(),
                 null, null, kind, null, List.of(item));
         return Outcome.reply("링크 장소: " + name + warn + "\n몇 일차에 넣을까요? (예: \"3일차\", \"2일차 점심으로\")", pending);
+    }
+
+    /**
+     * 링크 장소를 넣으려고 기다리는 중에 되묻기·안내만 했으면(바꾼 것도 새 확인도 없음) 링크 기다림을 그대로 둔다.
+     * 12-04: "몇 일차?" → "2일차" → "지브리 파크만 갈래" 를 못 알아들어 되물은 뒤, 다음 말에서 링크를 잊고
+     * '지브리 파크가 일정에 없어요'라고 했다. 취소("아니요")만 기다림을 끝낸다
+     */
+    static Outcome keepLinkPending(PendingEdit before, EditCommand command, Outcome outcome) {
+        if (!isLinkPending(before) || outcome == null) return outcome;
+        if (outcome.pending() != null || outcome.itinerary() != null || outcome.marker() != null) return outcome;
+        if (command != null && "CANCEL".equals(command.intent())) return outcome;
+        return Outcome.reply(outcome.reply(), before);
+    }
+
+    /** 링크 장소를 넣으려고(또는 바꾸려고) 기다리는 중인지 */
+    static boolean isLinkPending(PendingEdit pending) {
+        return pending != null && (PendingEdit.ADD_LINK.equals(pending.kind()) || PendingEdit.REPLACE_LINK.equals(pending.kind()))
+                && pending.items() != null && !pending.items().isEmpty();
+    }
+
+    /** 기다리는 링크 장소 이름 (참고 문구 앞까지) */
+    static String linkName(PendingEdit pending) {
+        String label = pending.items().get(0).label();
+        return label == null ? "" : label.contains("\n") ? label.substring(0, label.indexOf('\n')) : label;
+    }
+
+    /** 띄어쓰기·대소문자를 무시하고 한쪽이 다른 쪽을 포함하면 같은 곳으로 본다 ("지브리파크" = "지브리 파크") */
+    static boolean sameName(String a, String b) {
+        if (a == null || b == null) return false;
+        String x = a.replaceAll("\\s", "").toLowerCase(Locale.ROOT), y = b.replaceAll("\\s", "").toLowerCase(Locale.ROOT);
+        return !x.isEmpty() && !y.isEmpty() && (x.contains(y) || y.contains(x));
+    }
+
+    /** 링크 장소를 기다리는 중 "○○만 (그날) 갔다 올게", "거기만", "하루 종일" */
+    private static final Pattern LINK_ONLY_PENDING = Pattern.compile(
+            "만\\s*(그\\s*날|그날은|하루|하루\\s*종일)?\\s*(가|갈|갔|다녀|보|볼|있|놀)|(여기|거기|저기|이곳|그곳)\\s*만|하루\\s*종일");
+
+    /** 확인한 링크 장소 → 대기 항목 (우리 데이터에 있으면 A:/R: 번호, 없으면 G: 구글 장소) */
+    static PendingEdit.Item linkItem(com.example.japantravelplanner.place.PlaceLinkService.LinkPlace link) {
+        var place = link.place();
+        String name = display(place.nameKo(), place.name());
+        String kind = link.check().kind() != null ? link.check().kind() : place.type();
+        String key = place.id() != null ? (PlaceItem_ATTRACTION.equals(kind) ? "A:" : "R:") + place.id() : "G:" + place.placeId();
+        String warn = link.check().warnings().isEmpty() ? "" : "\n참고: " + String.join(" ", link.check().warnings());
+        return new PendingEdit.Item("LINK", 0, key, null, null, place.id(), kind, name + warn);
+    }
+
+    // ===================== 취향 대화에서 받은 링크 (12-04) =====================
+    // 12-04 사용자: 취향 대화에서 지브리 파크 링크를 줬는데 일정에도 없고, 일정 수정 채팅에서도 다시 링크를 달라고 했다.
+    // 취향 대화의 링크는 AI 가 읽을 수 없는 짧은 주소라 그냥 지나갔다 → 받은 자리에서 장소를 확인해 표시를 남기고,
+    // 일정을 만든 직후 그 장소를 몇 일차에 넣을지 묻는다 (다음 말 "2일차", "2일차는 지브리 파크만"이 바로 통한다)
+
+    static final String WISH_LINK = "WISH_LINK";
+
+    /** 취향 대화 메시지의 링크 확인 결과. aiText = 링크를 "[링크 장소: 이름]"으로 바꾼 말, marker = 답 메시지에 남길 표시(JSON) */
+    public record WishLink(String aiText, String marker, String name, String blocked) {
+    }
+
+    /** 취향 대화 메시지에 구글 지도 링크가 있으면 장소를 확인한다. 링크가 없거나 확인하지 못하면 null */
+    public WishLink wishLink(Long userId, Trip trip, String content) {
+        if (placeLinkService == null || content == null || !URL.matcher(content).find()) return null;
+        try {
+            var link = placeLinkService.resolve(userId, trip, content);
+            String name = display(link.place().nameKo(), link.place().name());
+            if (!link.check().allowed()) {
+                String why = String.join(", ", link.check().blocks());
+                return new WishLink(URL.matcher(content).replaceAll(" [링크 장소: " + name + " (일정에 넣을 수 없는 곳: " + why + ")] "),
+                        null, name, why);
+            }
+            PendingEdit marker = new PendingEdit(WISH_LINK, 0, null, null, null, null, List.of(), null, null,
+                    link.check().kind(), null, List.of(linkItem(link)));
+            return new WishLink(URL.matcher(content).replaceAll(" [링크 장소: " + name + "] "),
+                    jsonMapper.writeValueAsString(marker), name, null);
+        } catch (RuntimeException e) {
+            log.info("[Chat] 취향 대화 링크를 확인하지 못함: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 일정을 만든 직후 남길 질문과 대기 변경(JSON). 취향 대화에서 받은 링크 장소 중 아직 일정에 없는 첫 곳. 없으면 null */
+    public record WishFollowUp(String text, String pendingJson) {
+    }
+
+    public WishFollowUp wishFollowUp(Long tripId, Itinerary itinerary) {
+        Set<String> inItinerary = new java.util.HashSet<>();
+        for (ItineraryDay day : itinerary.getDays()) {
+            for (ItineraryStop stop : day.getStops()) {
+                if (stop.isGooglePlace()) inItinerary.add("G:" + stop.getPlaceId());
+                else if (stop.getAttraction() != null) inItinerary.add("A:" + stop.getAttraction().getId());
+                else if (stop.getRestaurant() != null) inItinerary.add("R:" + stop.getRestaurant().getId());
+            }
+        }
+        Map<String, PendingEdit.Item> wished = new LinkedHashMap<>();
+        for (ChatMessage m : chatMessageRepository.findByTripIdOrderByIdAsc(tripId)) {
+            if (m.getRole() != ChatRole.ASSISTANT || m.getPendingEdit() == null || !m.getPendingEdit().contains(WISH_LINK)) continue;
+            PendingEdit p = readPending(m.getPendingEdit());
+            if (p == null || !WISH_LINK.equals(p.kind()) || p.items() == null) continue;
+            for (PendingEdit.Item item : p.items()) {
+                if (!inItinerary.contains(item.key())) wished.putIfAbsent(item.key(), item);
+            }
+        }
+        if (wished.isEmpty()) return null;
+        PendingEdit.Item first = wished.values().iterator().next();
+        String name = first.label().contains("\n") ? first.label().substring(0, first.label().indexOf('\n')) : first.label();
+        PendingEdit pending = new PendingEdit(PendingEdit.ADD_LINK, itinerary.getVersionNo(), null, null, null, null, List.of(),
+                null, null, first.stopType(), null, List.of(first));
+        String more = wished.size() > 1
+                ? " (링크로 주신 곳이 " + wished.size() + "곳이에요. 이곳을 넣은 뒤 나머지는 링크를 다시 붙여 주세요.)" : "";
+        String text = "취향 대화에서 주신 '" + name + "'는 몇 일차에 넣을까요?" + more
+                + "\n예: \"2일차\", \"2일차는 " + name + "만\"";
+        return new WishFollowUp(text, jsonMapper.writeValueAsString(pending));
     }
 
     /** 링크와 같이 온 "여기만·여기 갔다가 (숙소로) 돌아와서" (빼라는 말 없음) */
@@ -1336,6 +1463,14 @@ public class ItineraryChatEditService {
                 Integer day = c.day() != null ? c.day() : after == null ? null : after.day();
                 DayView view = day == null ? null : snapshot.day(day);
                 if (view == null) return null;
+                PendingEdit waiting = snapshot.pending();
+                if (isLinkPending(waiting) && target != null && sameName(target, linkName(waiting))) {   // 기다리는 링크 장소
+                    PendingEdit.Item link = waiting.items().get(0);
+                    String afterKey = "START".equalsIgnoreCase(String.valueOf(c.afterRef())) ? "START"
+                            : after != null && after.day() == day ? after.key() : null;
+                    return new PendingEdit.Item(ADD_PLACE, day, link.key(), null, afterKey, link.optionId(), PlaceItem_ATTRACTION,
+                            "DAY" + day + " '" + linkName(waiting) + "' 넣기");
+                }
                 StopType slot = slotOf(c.slot());
                 String afterKey = "START".equalsIgnoreCase(String.valueOf(c.afterRef())) ? "START"
                         : after != null && after.day() == day ? after.key() : null;
@@ -1353,7 +1488,9 @@ public class ItineraryChatEditService {
                     options = mealOptions(userId, tripId, day, position, slot, target);
                 }
                 Scored best = best(options, target);
-                if (best == null) return null;
+                // 12-04: "링크로 준 게 지브리 파크야" → 후보에 없는 이름이라 레고랜드를 '대신' 넣자고 했다.
+                // 이름을 말했는데 맞는 곳이 없으면 넣지 않는다 (아래에서 링크를 달라고 안내)
+                if (best == null || (target != null && !best.matches())) return null;
                 String label = withKoreanNames(List.of(best)).get(0).label();
                 return new PendingEdit.Item(slot == StopType.ATTRACTION ? PendingEdit.ADD : PendingEdit.ADD_MEAL, day, null,
                         null, afterKey, best.id(), slot == StopType.ATTRACTION ? null : slot.name(),

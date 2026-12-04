@@ -63,6 +63,14 @@ public class ItineraryGenerationService {
     // 관리자는 상한 없음 (11-29). 없으면(테스트) 모두 상한
     private com.example.japantravelplanner.usage.LimitExemption limitExemption;
 
+    /** 취향 대화에서 받은 링크 장소를 일정 직후 묻기 (12-04). 테스트에서 new 로 만들면 없다 */
+    private com.example.japantravelplanner.chat.edit.ItineraryChatEditService wishLinks;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWishLinks(com.example.japantravelplanner.chat.edit.ItineraryChatEditService wishLinks) {
+        this.wishLinks = wishLinks;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setLimitExemption(com.example.japantravelplanner.usage.LimitExemption limitExemption) {
         this.limitExemption = limitExemption;
@@ -236,8 +244,12 @@ public class ItineraryGenerationService {
 
         // 어떻게 짰는지 채팅에 남긴다 (일정이 만들어진 뒤에는 채팅 입력이 막혀 있어서 기록으로만 보인다)
         ReasonContext reasons = reasonContextLoader.load(trip);
+        // 취향 대화에서 구글 지도 링크로 준 곳이 아직 일정에 없으면 몇 일차에 넣을지 같이 묻는다 (12-04, 다음 말 "2일차"가 바로 통한다)
+        var wish = wishLinks == null ? null : wishLinks.wishFollowUp(tripId, itinerary);
+        String summary = PlanSummary.write(itinerary, reasons);
         chatMessageRepository.save(ChatMessage.builder().trip(trip).role(ChatRole.ASSISTANT)
-                .content(PlanSummary.write(itinerary, reasons)).build());
+                .content(wish == null ? summary : summary + "\n\n" + wish.text())
+                .pendingEdit(wish == null ? null : wish.pendingJson()).build());
 
         log.info("[Itinerary] 저장 tripId={} version={} 일수={} 설명={}일", tripId, version,
                 planned.result().days().size(), descriptions.size());

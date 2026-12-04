@@ -132,12 +132,18 @@ public class ChatService {
         // ① 읽기: AI에게 보낼 맥락을 만든다
         String context = readTransaction.execute(s -> buildContext(userId, tripId));
 
+        // ①-1 구글 지도 링크 (12-04): 장소를 확인해서 AI 에는 "[링크 장소: 이름]"으로, 답 메시지에는 표시를 남긴다
+        //      (일정을 만든 직후 그 장소를 몇 일차에 넣을지 묻는다. 링크 주소 자체는 AI 가 읽을 수 없다)
+        Trip linkTrip = readTransaction.execute(s -> TripAccess.owned(tripRepository, userId, tripId));
+        ItineraryChatEditService.WishLink wish = editChat == null ? null : editChat.wishLink(userId, linkTrip, content);
+        String said = wish == null ? content : wish.aiText();
+
         // ② AI 호출: 수 초가 걸리므로 트랜잭션 밖에서 (DB 연결을 붙잡지 않음)
-        String input = context + "\n[사용자 새 메시지]\n<<<\n" + content + "\n>>>";
+        String input = context + "\n[사용자 새 메시지]\n<<<\n" + said + "\n>>>";
         AiTurn turn = askAi(tripId, input);
 
         // ③ 저장: 성공한 경우에만 사용자·AI 메시지와 정리본을 함께 저장
-        return writeTransaction.execute(status -> saveTurn(tripId, content, turn));
+        return writeTransaction.execute(status -> saveTurn(tripId, content, turn, wish));
     }
 
     /** 내 여행인지와 시간당 메시지 수(30개)를 확인하고 여행 상태를 돌려준다 */
@@ -201,6 +207,10 @@ public class ChatService {
 
     /** 사용자 말·AI 답·정리본 저장, 인원 언급 반영, 준비 판단(ReadyCheck)과 상태 변경, 답이 질문으로 끝나게 */
     private ChatReplyResponseDto saveTurn(Long tripId, String content, AiTurn turn) {
+        return saveTurn(tripId, content, turn, null);
+    }
+
+    private ChatReplyResponseDto saveTurn(Long tripId, String content, AiTurn turn, ItineraryChatEditService.WishLink wish) {
         Trip trip = tripRepository.findById(tripId)
                 .orElseThrow(() -> new NotFoundException("여행을 찾을 수 없습니다."));
         PreferenceChatResult result = turn.result();
@@ -242,8 +252,12 @@ public class ChatService {
         }
         ChatMessage userMessage = chatMessageRepository.save(ChatMessage.builder()
                 .trip(trip).role(ChatRole.USER).content(content).build());
+        if (wish != null && wish.marker() != null) {
+            reply = reply + "\n\n('" + wish.name() + "' 링크를 확인했어요. 일정을 만든 뒤 몇 일차에 넣을지 여쭤볼게요.)";
+        }
         ChatMessage assistantMessage = chatMessageRepository.save(ChatMessage.builder()
-                .trip(trip).role(ChatRole.ASSISTANT).content(reply).model(turn.model()).build());
+                .trip(trip).role(ChatRole.ASSISTANT).content(reply).model(turn.model())
+                .pendingEdit(wish == null ? null : wish.marker()).build());
 
         TripPreference preference = tripPreferenceRepository.findByTripId(tripId)
                 .orElseGet(() -> tripPreferenceRepository.save(new TripPreference(trip)));

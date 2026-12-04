@@ -882,6 +882,67 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
+    void 링크를_넣을_자리를_물은_뒤_그곳만_간다고_하면_그날을_링크_장소_하나로_바꾼다() {
+        // 12-04 사용자 대화: 링크 → "2일차" → "DAY2 ○○ 다음에 넣을까요?" → "아니 지브리 파크만 그날 갔다 올거야"
+        linkReturns("ATTRACTION", null, "ChIJghibli", "지브리 파크", true);
+        when(stopEditService.addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), any())).thenReturn(edited);
+        when(stopEditService.deleteStop(eq(USER_ID), eq(TRIP_ID), anyLong())).thenReturn(edited);
+
+        service.handle(USER_ID, TRIP_ID, "https://maps.app.goo.gl/NK9o5faH1BwT19my6");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "1일차");
+        remember(lastAssistant());
+
+        ChatReplyResponseDto only = service.handle(USER_ID, TRIP_ID, "아니 지브리 파크만 그날 갔다 올거야");
+        assertThat(only.assistantMessage().content()).startsWith("DAY1는 '지브리 파크' 하나만 가는 날로 바꿀까요?");
+        remember(lastAssistant());
+        service.handle(USER_ID, TRIP_ID, "네");
+
+        verify(stopEditService).addPlace(eq(USER_ID), eq(TRIP_ID), eq(1), any());
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 101L);
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 103L);
+        verifyNoInteractions(openAiClient);
+    }
+
+    @Test
+    void 링크_장소를_기다리는_중_되묻기만_하면_다음_말에서도_링크를_안다() {
+        PendingEdit.Item link = new PendingEdit.Item("LINK", 0, "G:ChIJghibli", null, null, null, "ATTRACTION", "지브리 파크");
+        PendingEdit waiting = new PendingEdit(PendingEdit.ADD_LINK, 3, null, 2, null, null, List.of(), null, null,
+                "ATTRACTION", null, List.of(link));
+
+        var kept = ItineraryChatEditService.keepLinkPending(waiting, EditCommand.of("OTHER"),
+                ItineraryChatEditService.Outcome.reply("어떻게 바꿀지 정확히 모르겠어요."));
+        assertThat(kept.pending()).isSameAs(waiting);
+        var cancelled = ItineraryChatEditService.keepLinkPending(waiting, EditCommand.of("CANCEL"),
+                ItineraryChatEditService.Outcome.reply("알겠어요, 그대로 둘게요."));
+        assertThat(cancelled.pending()).isNull();
+
+        assertThat(ItineraryChatEditService.sameName("지브리파크", "지브리 파크")).isTrue();
+        assertThat(ItineraryChatEditService.sameName("레고랜드", "지브리 파크")).isFalse();
+        assertThat(ItineraryChatEditService.linkName(new PendingEdit(PendingEdit.ADD_LINK, 3, null, null, null, null,
+                List.of(), null, null, null, null, List.of(new PendingEdit.Item("LINK", 0, "k", null, null, null, "ATTRACTION",
+                        "지브리 파크\n참고: 예약제"))))).isEqualTo("지브리 파크");
+    }
+
+    @Test
+    void 취향_대화에서_받은_링크_장소는_일정_직후_몇_일차에_넣을지_묻고_다음_말_그곳만이_바로_통한다() {
+        linkReturns("ATTRACTION", null, "ChIJghibli", "지브리 파크", true);
+        var wish = service.wishLink(USER_ID, trip, "여기 가고 싶어요 https://maps.app.goo.gl/NK9");
+        assertThat(wish.aiText()).contains("[링크 장소: 지브리 파크]");
+        ChatMessage marked = ChatMessage.builder().trip(trip).role(ChatRole.ASSISTANT).content("좋아요").pendingEdit(wish.marker()).build();
+        when(chatMessageRepository.findByTripIdOrderByIdAsc(TRIP_ID)).thenReturn(List.of(marked));
+
+        var follow = service.wishFollowUp(TRIP_ID, itinerary(3));
+        assertThat(follow.text()).startsWith("취향 대화에서 주신 '지브리 파크'는 몇 일차에 넣을까요?");
+
+        // 일정 요약 메시지에 대기 변경으로 남은 상태에서 "1일차는 지브리 파크만"
+        remember(ChatMessage.builder().trip(trip).role(ChatRole.ASSISTANT).content(follow.text()).pendingEdit(follow.pendingJson()).build());
+        ChatReplyResponseDto only = service.handle(USER_ID, TRIP_ID, "1일차는 지브리 파크만 갈래");
+        assertThat(only.assistantMessage().content()).startsWith("DAY1는 '지브리 파크' 하나만 가는 날로 바꿀까요?");
+        verifyNoInteractions(openAiClient);
+    }
+
+    @Test
     void 링크와_빼달라는_말은_그날_하나로_바꾸지_않는다() {
         assertThat(ItineraryChatEditService.isLinkOnlyTalk("2일차 여기 갔다가 숙소로")).isTrue();
         assertThat(ItineraryChatEditService.isLinkOnlyTalk("2일차 여기만 갈래")).isTrue();
