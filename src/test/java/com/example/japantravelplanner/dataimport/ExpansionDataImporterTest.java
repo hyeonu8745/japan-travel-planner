@@ -82,6 +82,16 @@ class ExpansionDataImporterTest {
     }
 
     @Test
+    void 식당_더하기는_DB에_없는_가게만_넣고_파일_안의_중복도_하나만() {
+        TabelogRow old = tabelog("apify", "tokyo", "東京都千代田区飯田橋4-7-11");
+        TabelogRow fresh = new TabelogRow("27999999", "新しい店", "osaka", 34.66, 135.43, "banchi", false, "大阪府大阪市此花区1-1",
+                3.6, 50, List.of("ラーメン"), null, null, null, null, null, null, null, null, "apify", List.of(), false, false,
+                false, null, null, false, false, false, false, null, false);
+        List<TabelogRow> rows = ExpansionDataImporter.newRows(List.of(old, fresh, fresh), Set.of("13139364"));
+        assertThat(rows).extracting(TabelogRow::storeId).containsExactly("27999999");
+    }
+
+    @Test
     void sourceAndCityCodes() {
         assertThat(ExpansionDataImporter.source("kaggle")).isEqualTo(RestaurantSource.KAGGLE);
         assertThat(ExpansionDataImporter.source("apify")).isEqualTo(RestaurantSource.TABELOG);

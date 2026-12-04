@@ -134,6 +134,35 @@ public class ExpansionDataImporter {
         });
     }
 
+    /** 식당만 더하기 결과: 파일의 식당 수, 새로 넣은 수, 이미 있어 건너뛴 수, 붙인 한국어 이름 수 */
+    public record AppendResult(int inFile, int added, int skipped, int koreanNames) {
+    }
+
+    /**
+     * 타베로그 식당만 더한다 (12-04 보충 수집). 아무것도 비우지 않는다: 여행·일정·대화와 이미 있는 식당
+     * (Google 확인 결과·한국어 이름 포함)은 그대로, store_id 가 DB 에 없는 식당만 넣는다.
+     */
+    public AppendResult appendTabelog() {
+        Path dir = Path.of(props.getDataDir());
+        List<TabelogRow> rows = read(dir.resolve("clean_restaurants_tabelog.json"), new TypeReference<>() { });
+        return tx.execute(status -> {
+            Set<String> have = new HashSet<>(jdbc.queryForList(
+                    "SELECT store_id FROM public.restaurants WHERE store_id IS NOT NULL", String.class));
+            List<TabelogRow> fresh = newRows(rows, have);
+            int added = insertTabelog(fresh);
+            int names = reattachKoreanNames();
+            log.info("[Import] 식당 더하기: 파일 {}곳 중 새 식당 {}곳 넣음, 이미 있는 {}곳 건너뜀", rows.size(), added,
+                    rows.size() - added);
+            return new AppendResult(rows.size(), added, rows.size() - added, names);
+        });
+    }
+
+    /** DB 에 없는 식당만 (파일 안에서 같은 store_id 가 또 나오면 처음 것만) */
+    static List<TabelogRow> newRows(List<TabelogRow> rows, Set<String> have) {
+        Set<String> seen = new HashSet<>(have);
+        return rows.stream().filter(r -> r.storeId() != null && seen.add(r.storeId())).toList();
+    }
+
     /** 여행과 거기 딸린 표(일정·대화·포스터 등), 식당·관광지·편의 시설·브랜드를 비운다. 사용자는 남긴다 */
     void clear() {
         jdbc.execute("TRUNCATE TABLE public.trips, public.restaurants, public.attractions, public.facilities, "
