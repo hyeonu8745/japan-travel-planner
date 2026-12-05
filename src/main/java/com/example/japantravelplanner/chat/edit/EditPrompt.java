@@ -39,6 +39,7 @@ final class EditPrompt {
               다른 날로 옮기면 day = 옮길 날 번호, after_ref = 그날의 이 항목 뒤로 (맨 앞이면 "START", 모르면 null).
             - ADD: 하나 넣기. day = 날짜 번호, slot = 넣을 것(ATTRACTION 관광지 · LUNCH 점심 · DINNER 저녁 · CAFE 카페, 관광지면 ATTRACTION),
               target = 원하는 것(예: "정원", "라멘", "디저트 카페", 없으면 null), after_ref = 이 항목 뒤에 (모르면 null).
+              장소 이름을 말하면 target 은 그 이름 그대로("7일차 JR 센트럴 타워즈에서 쇼핑할래" → "JR 센트럴 타워즈"). 하려는 일("쇼핑")로 바꾸지 않는다.
             - STAY: 항목에 머무는 시간 바꾸기 ("레고랜드 두 시간만", "수족관 30분 더 보자"). stop_ref = 그 항목,
               target = 분 숫자만. 몇 분으로 정하면 "120", 더 늘리면 "+30", 줄이면 "-30". 도착 시각을 정하는 말은 STAY 가 아니다(OTHER).
             - OPTIMIZE: 그날 동선(이동)을 짧게 정리 ("동선 덜 왔다 갔다 하게", "장소는 그대로 두고 이동만 짧게"). day = 그날 번호 (말하지 않았으면 null).

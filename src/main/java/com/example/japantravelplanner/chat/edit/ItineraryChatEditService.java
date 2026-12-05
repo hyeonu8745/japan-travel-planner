@@ -914,6 +914,19 @@ public class ItineraryChatEditService {
         return command;
     }
 
+    private static final String JOSA = "은는이가을를에도로와과만의랑까요";
+
+    /** 붙여 쓴 글에서 이 말 바로 뒤가 끝·숫자·조사인 곳이 있는지 ("수족관은" O, "타워즈" X) */
+    static boolean standsAlone(String squeezedText, String word) {
+        for (int i = squeezedText.indexOf(word); i >= 0; i = squeezedText.indexOf(word, i + 1)) {
+            int next = i + word.length();
+            if (next >= squeezedText.length()) return true;
+            char c = squeezedText.charAt(next);
+            if (c < '가' || c > '힣' || JOSA.indexOf(c) >= 0) return true;
+        }
+        return false;
+    }
+
     /** "레고랜드 두 시간만", "수족관 30분 더", "체류 120분으로" (AI 는 REPLACE·MOVE 로 읽었다) */
     private static final Pattern DURATION = Pattern.compile(
             "(\\d{1,3})\\s*분|(\\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\\s*시간(\\s*반)?|반\\s*시간");
@@ -1055,6 +1068,11 @@ public class ItineraryChatEditService {
         if (whole.length() >= 2 && squeezedText.contains(whole)) hits.add(whole);
         for (String part : s.name().split("[\\s·・()（）]+")) {
             String t = squeeze(part);
+            // "타워"·"수족관"처럼 종류 말 하나는 다른 이름의 일부가 아닐 때만 (12-05: "JR 센트럴 타워즈"가 "미라이 타워"로 잡혔다)
+            if (PLACE_SUFFIX.matcher(t).replaceFirst("").isEmpty()) {
+                if (t.length() >= 2 && standsAlone(squeezedText, t)) hits.add(t);
+                continue;
+            }
             if (t.length() >= 2 && squeezedText.contains(t)) hits.add(t);
         }
         return hits;

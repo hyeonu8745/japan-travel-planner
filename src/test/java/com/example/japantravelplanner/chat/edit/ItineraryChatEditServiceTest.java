@@ -1198,6 +1198,15 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
+    void 종류_말_하나만_같은_곳은_일정의_다른_곳으로_보지_않는다() {
+        // 12-05: "7일차 JR 센트럴 타워즈에서 쇼핑할래" → 5일차 "미라이 타워"를 옮기자고 했다
+        var snap = ChatEvalSet.snapshot("base");
+        EditCommand add = new EditCommand("ADD", null, null, 4, "쇼핑", "ATTRACTION", null, null, "", null);
+        assertThat(ItineraryChatEditService.fixAdd(snap, add, "4일차 JR 센트럴 타워즈에서 쇼핑할래")).isSameAs(add);
+        assertThat(ItineraryChatEditService.fixAdd(snap, add, "교토 타워 4일차에 갈래").intent()).isEqualTo("MOVE");
+    }
+
+    @Test
     void 그날_다시_짜기의_장소는_말한_것만_남기고_말하지_않은_일정_이름은_뺀다() {
         var snap = ChatEvalSet.snapshot("base");
         EditCommand ai = new EditCommand("PLAN", null, null, null, null, null, null, null, "", null, List.of(
