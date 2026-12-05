@@ -32,6 +32,7 @@ final class EditPrompt {
 
             [intent]
             - REPLACE: 항목 하나를 다른 곳으로 바꾸기 (관광지·점심·저녁·카페 모두). stop_ref = 바꿀 항목, target = 원하는 것(예: "스시", "조용한 정원", "도쿄타워", "디저트"). 특별히 원하는 게 없으면 target은 null.
+              끼니를 먹을 장소를 말하면("점심은 기요미즈데라 가는 길에", "산넨자카 쪽 식당으로") target = 그 장소 + " 근처"(예: "산넨자카 근처"). 이것은 STAY 가 아니다.
             - DELETE: 항목 하나를 빼기. stop_ref = 뺄 항목.
             - MOVE: 항목 옮기기. stop_ref = 옮길 항목.
               같은 날 안이면 after_ref = 이 항목 바로 뒤로 (맨 앞이면 "START"), day = null.

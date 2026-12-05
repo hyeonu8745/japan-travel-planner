@@ -313,6 +313,28 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
+    void 점심을_먹을_장소를_말하면_그곳_근처_식당으로_바꾸자고_한다() {
+        // 12-05 화면 시험: "니넨자카 산넨자카 쪽에서" → 음식 이름이 아니라 장소
+        aiSays(command("REPLACE", "D1-2", null, null, "니네자카 산넨자카 근처"));
+        when(editService.candidates(USER_ID, TRIP_ID, 102L)).thenReturn(new StopCandidatesResponseDto(102L,
+                StopType.LUNCH, 3000, List.of(meal(41, "一蘭", "ラーメン", 3.5))));
+        when(stopEditService.dayStartPoint(USER_ID, TRIP_ID, 1)).thenReturn(
+                new com.example.japantravelplanner.itinerary.travel.TravelPoint("숙소", 35.0, 135.77));
+        var search = mock(com.example.japantravelplanner.place.PlaceSearchService.class);
+        when(search.search(any(), anyString(), eq("ATTRACTION"), anyInt())).thenReturn(List.of());
+        when(search.search(any(), eq("산넨자카"), eq("ATTRACTION"), anyInt())).thenReturn(List.of(
+                new com.example.japantravelplanner.place.PlaceItem("ATTRACTION", "OUR_DATA", 263L, null, "三年坂", "산넨자카",
+                        "KYOTO", "교토", "STREET", null, null, null, null, null, null, false, null, null, 34.996, 135.781)));
+        service.setPlaceSearch(search);
+        when(editService.suggestionsNear(eq(USER_ID), eq(TRIP_ID), eq(1), eq(StopType.LUNCH), eq(34.996), eq(135.781), anySet()))
+                .thenReturn(new StopCandidatesResponseDto(null, StopType.LUNCH, 3000,
+                        List.of(meal(51, "阿古屋茶屋", "お茶漬け", 3.41), meal(52, "奥丹 清水", "豆腐料理", 3.47))));
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차 점심 거기 말고 다른 식당으로 니네자카 산넨자카 쪽에서");
+        assertThat(ask.assistantMessage().content()).contains("'三年坂' 근처").contains("阿古屋茶屋").doesNotContain("一蘭");
+    }
+
+    @Test
     void 이름_찾기는_한국어_이름과_끝의_종류_말을_빼고_맞춘다() {
         assertThat(ItineraryChatEditService.namesPlace("후시미 이나리 신사", "伏見稲荷大社", "후시미이나리", null)).isTrue();
         assertThat(ItineraryChatEditService.namesPlace("후시미 이나리", "伏見稲荷大社", "후시미 이나리 신사", null)).isTrue();
@@ -1233,6 +1255,15 @@ class ItineraryChatEditServiceTest {
         EditCommand ichiran = new EditCommand("DELETE", "D1-2", null, null, null, null, null, "");
         assertThat(ItineraryChatEditService.guard(snap, ichiran, "이치란 빼줘").clarifyQuestion()).isEqualTo("'이치란'이(가) DAY1·DAY4에 있어요. 몇 일차인가요?");
         assertThat(ItineraryChatEditService.guard(snap, ichiran, "1일차 이치란 빼줘")).isSameAs(ichiran);
+        // 12-05: "점심 기요미즈데라 가는 길에" 를 머무는 시간 줄이기로 읽은 것 → 그곳 근처 식당으로
+        EditCommand shorter = new EditCommand("STAY", "D1-2", null, 1, "30", null, null, "");
+        assertThat(ItineraryChatEditService.guard(snap, shorter, "1일차 점심 기요미즈데라 가는길에 먹을거야"))
+                .satisfies(c -> assertThat(c.intent()).isEqualTo("REPLACE"))
+                .satisfies(c -> assertThat(c.target()).isEqualTo("기요미즈데라 근처"));
+        assertThat(ItineraryChatEditService.guard(snap, shorter, "1일차 점심 30분만")).isSameAs(shorter);
+        // 12-05: "거기 말고 다른 식당으로" 는 끼니를 말한 것이라 어느 곳인지 되묻지 않는다
+        EditCommand area = new EditCommand("REPLACE", "D1-2", null, 1, "산넨자카 근처", null, null, "");
+        assertThat(ItineraryChatEditService.guard(snap, area, "1일차 점심 거기 말고 다른 식당으로 산넨자카 쪽에서")).isSameAs(area);
         EditCommand lunch = new EditCommand("REPLACE", "D1-2", null, null, "스시", null, null, "");
         assertThat(ItineraryChatEditService.guard(snap, lunch, "점심 스시로").clarifyQuestion()).isEqualTo("몇 일차 점심인가요?");
         EditCommand undo = EditCommand.of("UNDO");

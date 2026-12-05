@@ -468,6 +468,22 @@ public class ItineraryChatEditService {
                         mealDetail(c.genre(), c.rating(), c.travel(), c.budgetRelaxed(), c.closedOnVisitDay()),
                         match, c.closedOnVisitDay()));
             }
+            // "산넨자카 쪽에서", "기요미즈데라 가는 길에" 처럼 음식이 아니라 장소를 말했으면 그곳 근처에서 (12-05)
+            if (target != null && genres.isEmpty() && options.stream().noneMatch(Scored::matches)) {
+                TravelPoint point = mealArea(userId, tripId, stop.day(), target);
+                StopCandidatesResponseDto near = point == null ? null
+                        : editService.suggestionsNear(userId, tripId, stop.day(), stop.type(), point.lat(), point.lng(), Set.of());
+                if (near != null && !near.candidates().isEmpty()) {
+                    options.clear();
+                    for (var c : near.candidates()) {
+                        if (stop.key().equals("R:" + c.id())) continue;
+                        options.add(new Scored(c.id(), true, c.name(), c.nameKo(),
+                                mealDetail(c.genre(), c.rating(), c.travel(), c.budgetRelaxed(), c.closedOnVisitDay()),
+                                true, c.closedOnVisitDay()));
+                    }
+                    where = where + " ('" + point.name() + "' 근처)";
+                }
+            }
             // 방문하는 날이 정기 휴일인 곳은 뒤로 (빼지는 않는다. 문구로 알려준다).
             options.sort(Comparator.comparing(Scored::closed));
         }
@@ -805,6 +821,10 @@ public class ItineraryChatEditService {
     private static final Pattern DAY_WORDS = Pattern.compile(
             "[1-9]\\s*(일\\s*[차챠]|일째|번째\\s*날|날)|day\\s*[1-9]|첫\\s*날|첫째|둘째|셋째|넷째|다섯째|여섯째|일곱째|마지막\\s*날|이튿날"
                     + "|사흘|나흘|닷새|오늘|내일|그날|그\\s*날|이날", Pattern.CASE_INSENSITIVE);
+    /** 머무는 시간을 말하는 표현 */
+    private static final Pattern STAY_WORDS = Pattern.compile("분|시간|짧게|길게|오래|빨리|잠깐|여유");
+    /** "기요미즈데라 가는 길에", "산넨자카 쪽에서" → 끼니를 먹을 곳 */
+    private static final Pattern MEAL_AREA = Pattern.compile("([가-힣A-Za-z0-9]{2,})\\s*(?:가는\\s*길|근처|쪽|주변|부근)");
     private static final Pattern MEAL_WORDS = Pattern.compile("점심|저녁|카페|커피|밥|끼니|식당|맛집|디저트");
 
     /**
@@ -838,6 +858,11 @@ public class ItineraryChatEditService {
         if (command.hasMore() || !List.of("REPLACE", "DELETE", "MOVE", "STAY", "ONLY").contains(intent)) return command;
         StopRef ref = snapshot.refs().get(normalizeRef(command.stopRef()));
         if (ref == null) return command;
+        // "3일차 점심 기요미즈데라 가는 길에 먹을래" 를 머무는 시간 줄이기로 읽었다 → 그곳 근처 식당으로 바꾸기 (12-05)
+        if ("STAY".equals(intent) && ref.type() != StopType.ATTRACTION && !STAY_WORDS.matcher(content).find()) {
+            Matcher area = MEAL_AREA.matcher(content);
+            if (area.find()) return new EditCommand("REPLACE", ref.ref(), null, ref.day(), area.group(1) + " 근처", null, null, "");
+        }
         String text = squeeze(content);
         boolean meal = ref.type() != StopType.ATTRACTION;
         // "셋째 날 스카이트리 보고 바로 센소지 갈래" 를 스카이트리를 옮기기로 읽었다 → 센소지를 그날 스카이트리 뒤로
@@ -852,7 +877,9 @@ public class ItineraryChatEditService {
                     + " 120분\"처럼 말씀해 주세요.");
         }
         // "거기 빼줘" 인데 최근 대화에 장소가 둘 이상 나왔으면 되묻는다
-        if (PRONOUN.matcher(content).find() && snapshot.refs().values().stream().noneMatch(st -> !nameHits(st, text).isEmpty())) {
+        // "거기 말고 다른 식당으로" 처럼 끼니를 말했으면 바꿀 곳은 그 끼니다 (12-05)
+        boolean mealTalk = ref.type() != StopType.ATTRACTION && MEAL_WORDS.matcher(content).find();
+        if (!mealTalk && PRONOUN.matcher(content).find() && snapshot.refs().values().stream().noneMatch(st -> !nameHits(st, text).isEmpty())) {
             int at = snapshot.text().indexOf("[최근 대화]");
             String recent = at < 0 ? "" : squeeze(snapshot.text().substring(at));
             List<String> talked = snapshot.refs().values().stream().filter(st -> !nameHits(st, recent).isEmpty())
@@ -1931,6 +1958,25 @@ public class ItineraryChatEditService {
                         (com.example.japantravelplanner.place.PlaceItem x) -> GeoUtils.distanceMeters(base.lat(), base.lng(), x.lat(), x.lng()))).get();
                 return new TravelPoint(p.name(), p.lat(), p.lng());
             }
+        }
+        return null;
+    }
+
+    /**
+     * 끼니를 먹을 곳 → 좌표. "기요미즈데라 가는 길에" · "니넨자카 산넨자카 쪽에서" 처럼 꾸미는 말을 떼고,
+     * 통째로 못 찾으면 낱말마다 (뒤에서부터) 찾는다
+     */
+    private TravelPoint mealArea(Long userId, Long tripId, int day, String target) {
+        String text = target.replaceAll("(가는\\s*길에?|가는\\s*길|근처|주변|부근|쪽|일대|에서|앞)", " ").replaceAll("\\s+", " ").strip();
+        if (text.length() < 2) return null;
+        TravelPoint point = areaPoint(userId, tripId, day, text);
+        if (point != null) return point;
+        List<String> words = new ArrayList<>(List.of(text.split(" ")));
+        Collections.reverse(words);
+        for (String w : words) {
+            if (w.length() < 2 || w.equals(text)) continue;
+            point = areaPoint(userId, tripId, day, w);
+            if (point != null) return point;
         }
         return null;
     }
