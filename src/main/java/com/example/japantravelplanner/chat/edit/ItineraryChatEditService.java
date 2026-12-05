@@ -1622,8 +1622,12 @@ public class ItineraryChatEditService {
                     .toList();
             EditCommand.DayPlan fixed = new EditCommand.DayPlan(pl.day(), places, pl.only(),
                     mentioned(said, pl.area()) ? pl.area() : null, timeSaid ? pl.start() : null,
-                    pl.lunch(), mentioned(said, pl.lunchPlace()) || isHotel(pl.lunchPlace()) ? pl.lunchPlace() : null, pl.lunchFood(),
-                    pl.dinner(), mentioned(said, pl.dinnerPlace()) || isHotel(pl.dinnerPlace()) ? pl.dinnerPlace() : null, pl.dinnerFood(),
+                    // 끼니를 말하지 않았으면 그대로 (12-05: "야사카 신사·기요미즈데라·후시미 이나리 가고 싶다"에 "점심은 빼요"만 나왔다.
+                    // 하루짜리 파크 날의 점심 빼기는 서버가 따로 한다)
+                    LUNCH_TALK.matcher(content).find() ? pl.lunch() : "KEEP",
+                    mentioned(said, pl.lunchPlace()) || isHotel(pl.lunchPlace()) ? pl.lunchPlace() : null, pl.lunchFood(),
+                    DINNER_TALK.matcher(content).find() ? pl.dinner() : "KEEP",
+                    mentioned(said, pl.dinnerPlace()) || isHotel(pl.dinnerPlace()) ? pl.dinnerPlace() : null, pl.dinnerFood(),
                     pl.wants(), mentioned(said, pl.luggage()) ? pl.luggage() : null, pl.note());
             boolean empty = fixed.places().isEmpty() && fixed.area() == null && fixed.start() == null && fixed.luggage() == null
                     && "KEEP".equals(mode(fixed.lunch())) && "KEEP".equals(mode(fixed.dinner()))
@@ -1688,6 +1692,8 @@ public class ItineraryChatEditService {
     /** 같은 이름 역을 찾을 때 그날 출발 지점에서 이 안의 것만 */
     static final double STATION_MAX_METERS = 60_000;
     private static final Pattern TIME = Pattern.compile("(\\d{1,2})\\s*[:시]\\s*(\\d{1,2})?\\s*(분|반)?");
+    private static final Pattern LUNCH_TALK = Pattern.compile("점심|런치|아점|브런치|끼니|밥|식사|먹");
+    private static final Pattern DINNER_TALK = Pattern.compile("저녁|디너|끼니|밥|식사|먹");
     private static final Pattern KEEP_WORDS = Pattern.compile("(꼭|반드시)\\s*(남겨|둬|두고|놔)");
     private static final Pattern HOTEL_WORDS = Pattern.compile("숙소|호텔|료칸|게스트하우스");
     private static final Pattern SHOPPING_WORDS = Pattern.compile("쇼핑|아울렛|기념품|백화점|쇼핑몰");
@@ -1718,6 +1724,21 @@ public class ItineraryChatEditService {
             r.lines().forEach(l -> sb.append("- ").append(l).append('\n'));
         }
         if (items.isEmpty()) {
+            // 말한 곳이 이미 그날에 다 있으면 그렇다고 (12-05)
+            List<String> already = new ArrayList<>();
+            for (EditCommand.DayPlan plan : plans) {
+                if (plan.places() == null) continue;
+                for (String place : plan.places()) {
+                    snapshot.refs().values().stream()
+                            .filter(r -> r.day() == plan.day() && r.type() == StopType.ATTRACTION
+                                    && (sameName(place, r.name()) || namesPlace(place, r.name(), r.name(), null)))
+                            .findFirst().ifPresent(r -> already.add("'" + r.name() + "'"));
+                }
+            }
+            if (!already.isEmpty() && problems.isEmpty()) {
+                return Outcome.reply(String.join(", ", already) + "은(는) 이미 DAY" + plans.get(0).day()
+                        + " 일정에 있어요. 다른 곳을 빼거나 순서를 바꾸려면 \"○○ 빼줘\", \"○○ 맨 앞으로\"처럼 말씀해 주세요.");
+            }
             String why = problems.isEmpty() ? "바꿀 내용을 찾지 못했어요." : String.join(" ", problems);
             return Outcome.reply(why + " 예: \"3일차는 지브리 파크에서 놀고 저녁은 나고야역 근처에서\"");
         }

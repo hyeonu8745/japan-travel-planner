@@ -1225,6 +1225,20 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
+    void 그날_다시_짜기에서_끼니를_말하지_않으면_끼니는_그대로() {
+        // 12-05: "교토 야사카 신사 기요미즈데라 후시미 이나리 신사 가고 싶다 했잖아" → "점심은 빼요"만 제안
+        var snap = ChatEvalSet.snapshot("base");
+        EditCommand plan = new EditCommand("PLAN", null, null, 2, null, null, null, null, "", null, List.of(
+                new EditCommand.DayPlan(2, List.of("기요미즈데라"), null, null, null, "SKIP", null, null, "SKIP", null, null,
+                        List.of(), null, null)));
+        var fixed = ItineraryChatEditService.planGuard(snap, plan, "2일차 기요미즈데라 가고 싶다 했잖아").plan().get(0);
+        assertThat(fixed.lunch()).isEqualTo("KEEP");
+        assertThat(fixed.dinner()).isEqualTo("KEEP");
+        var meal = ItineraryChatEditService.planGuard(snap, plan, "2일차 기요미즈데라 가고 점심은 건너뛸래").plan().get(0);
+        assertThat(meal.lunch()).isEqualTo("SKIP");
+    }
+
+    @Test
     void B보다_먼저는_B_앞으로_빼는_곳_뒤로는_그_앞_항목_뒤로() {
         var snap = ChatEvalSet.snapshot("base");
         // 12-05: "아사카 신사를 기요미즈데라보다 먼저" 를 기요미즈데라 뒤로 읽었다
