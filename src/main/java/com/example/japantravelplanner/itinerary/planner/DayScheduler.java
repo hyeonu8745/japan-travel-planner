@@ -152,6 +152,9 @@ public class DayScheduler {
         // ②-1 뺀 곳 중 혼자 다시 들어가는 곳은 되돌리기
         plan = restoreDropped(plan, droppedItems, ctx, dropped);
 
+        // ②-2 하나도 못 넣은 짧은 날(마지막 날 체크아웃 뒤 두 시간 등)은 머무는 시간을 줄여서라도 한 곳 (12-05: 나고야 마지막 날이 비었다)
+        if (plan.attractions().isEmpty()) plan = shortVisit(plan, droppedItems, ctx, dropped, warnings);
+
         // ③ 저녁 전에 시간이 많이 비면 예비 관광지로 채우기 (시간이 모자라 뺀 날은 건너뜀)
         if (dropped.stream().noneMatch(d -> d.reason() == DropReason.TIME_SHORTAGE)) {
             plan = fillIdleTime(plan, spares, ctx);
@@ -402,6 +405,33 @@ public class DayScheduler {
                     }
                     log.debug("[Schedule] 뺀 관광지를 다시 넣음: {}", name);
                     restored = true;
+                }
+            }
+        }
+        return plan;
+    }
+
+    /** 짧게라도 둘러볼 만한 최소 시간 */
+    static final int SHORT_VISIT_MIN_MINUTES = 40;
+
+    /** 뺀 곳 중 점수 높은 곳부터, 머무는 시간을 3/4 · 1/2 · 최소로 줄여서 들어가는 첫 곳을 넣는다 */
+    private Plan shortVisit(Plan plan, List<Item> droppedItems, Context ctx, List<DroppedStop> dropped, List<String> warnings) {
+        List<Item> byScore = new ArrayList<>(droppedItems);
+        byScore.sort(Comparator.comparingDouble((Item item) -> item.score).reversed());
+        for (Item item : byScore) {
+            for (int stay : List.of(item.stay * 3 / 4, item.stay / 2, SHORT_VISIT_MIN_MINUTES)) {
+                if (stay < SHORT_VISIT_MIN_MINUTES || stay >= item.stay) continue;
+                Item shorter = new Item(item.type, item.attraction, item.meal, item.pointIndex, stay, item.score);
+                shorter.hours = item.hours;
+                for (Plan trial : insertions(plan, shorter)) {
+                    Sim sim = simulate(trial, ctx);
+                    if (sim.problems() == 0 && !sim.lunchLate) {
+                        String name = item.attraction.attraction().getName();
+                        dropped.removeIf(d -> d.name().equals(name) && d.reason() == DropReason.TIME_SHORTAGE);
+                        warnings.add("시간이 짧아 " + name + "은(는) " + stay + "분만 둘러봐요.");
+                        log.debug("[Schedule] 짧게 넣음: {} {}분", name, stay);
+                        return trial;
+                    }
                 }
             }
         }

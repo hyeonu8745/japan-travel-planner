@@ -498,4 +498,18 @@ class DaySchedulerTest {
         assertThat(day.warnings()).anyMatch(w -> w.contains("늦은 점심"));
         assertThat(day.dropped()).isEmpty();
     }
+
+    @Test
+    void 하나도_못_넣는_짧은_날은_머무는_시간을_줄여서라도_한_곳은_넣는다() {
+        // 12-05 나고야 마지막 날: 체크아웃 뒤 09:30~11:30, 여유 속도라 박물관·정원이 모두 두 시간 가까이 걸려 하루가 비었다
+        ScoredAttraction museum1 = spot(11, "박물관1", "museum", 35.6926, 139.7008, 4.8);
+        ScoredAttraction museum2 = spot(12, "박물관2", "museum", 35.6938, 139.7046, 4.6);
+        ScheduledDay day = scheduler.schedule(route(List.of(museum1), List.of(museum2), null),
+                new DayMeals(null, null), window("09:30", "11:30", false, false), HOTEL, transit, 1.3);
+
+        assertThat(names(day)).containsExactly("박물관1");
+        assertThat(day.stops().get(0).stayMinutes()).isLessThan(117);
+        assertThat(day.warnings()).anyMatch(w -> w.startsWith("시간이 짧아 박물관1은(는)"));
+        assertThat(day.dropped()).extracting(DroppedStop::name).containsExactly("박물관2");
+    }
 }
