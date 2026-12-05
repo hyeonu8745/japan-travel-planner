@@ -251,7 +251,8 @@ class ItineraryChatEditServiceTest {
         var garden = new AttractionCandidatesResponseDto.CandidateDto(31L, "浜離宮恩賜庭園", List.of("정원", "공원"), 4.4, 20000,
                 "주소", "中央区", "p", 35.66, 139.76, 75, new ItineraryResponseDto.TravelDto(LegMode.TRANSIT, 18, 4000, true),
                 10, true, false, "하마리큐 정원");
-        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "東京国立博物館", List.of("박물관"), 4.5, 30000,
+        // 근처 후보는 종류(신사)만 맞는 곳 — 이것으로 '찾았다'고 보면 안 된다
+        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "安井金比羅宮", List.of("신사"), 4.5, 30000,
                 "주소", "台東区", "p", 35.72, 139.77, 90, new ItineraryResponseDto.TravelDto(LegMode.WALK, 6, 400, true),
                 20, true, true, null);
         when(attractionEditService.candidates(USER_ID, TRIP_ID, 103L))
@@ -266,7 +267,8 @@ class ItineraryChatEditServiceTest {
     void 근처_후보에_없는_관광지는_그날_도시_전체에서_이름으로_찾는다() {
         // 12-04: "니조성을 후시미 이나리로" → 근처 신사 두 곳만 보여주던 것
         aiSays(command("REPLACE", "D1-3", null, null, "후시미 이나리 신사"));
-        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "東京国立博物館", List.of("박물관"), 4.5, 30000,
+        // 근처 후보는 종류(신사)만 맞는 곳 — 이것으로 '찾았다'고 보면 안 된다
+        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "安井金比羅宮", List.of("신사"), 4.5, 30000,
                 "주소", "台東区", "p", 35.72, 139.77, 90, new ItineraryResponseDto.TravelDto(LegMode.WALK, 6, 400, true),
                 20, true, true, null);
         var inari = new AttractionCandidatesResponseDto.CandidateDto(51L, "伏見稲荷大社", List.of("신사"), 4.6, 80000,
@@ -288,7 +290,8 @@ class ItineraryChatEditServiceTest {
     void 바꾸기_후보에_못_나오는_관광지도_이름으로_찾아_그곳으로_바꾸자고_한다() {
         // 12-05 화면 시험: "3일차에 니조성 말고 후시미 이나리 신사" → 후보 기준 밖이라 근처 신사만 보여주던 것
         aiSays(command("REPLACE", "D1-3", null, null, "후시미 이나리 신사"));
-        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "東京国立博物館", List.of("박물관"), 4.5, 30000,
+        // 근처 후보는 종류(신사)만 맞는 곳 — 이것으로 '찾았다'고 보면 안 된다
+        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "安井金比羅宮", List.of("신사"), 4.5, 30000,
                 "주소", "台東区", "p", 35.72, 139.77, 90, new ItineraryResponseDto.TravelDto(LegMode.WALK, 6, 400, true),
                 20, true, true, null);
         when(attractionEditService.candidates(USER_ID, TRIP_ID, 103L))
@@ -441,7 +444,8 @@ class ItineraryChatEditServiceTest {
     @Test
     void 넣을_자리를_말하지_않으면_저녁_앞에_넣는다() {
         aiSays(command("ADD", null, null, 1, "박물관"));
-        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "東京国立博物館", List.of("박물관"), 4.5, 30000,
+        // 근처 후보는 종류(신사)만 맞는 곳 — 이것으로 '찾았다'고 보면 안 된다
+        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "安井金比羅宮", List.of("신사"), 4.5, 30000,
                 "주소", "台東区", "p", 35.72, 139.77, 90, new ItineraryResponseDto.TravelDto(LegMode.WALK, 6, 400, true),
                 20, true, true, "도쿄 국립 박물관");
         when(stopEditService.addCandidates(USER_ID, TRIP_ID, 1, 3))

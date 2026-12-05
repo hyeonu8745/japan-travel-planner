@@ -430,7 +430,11 @@ public class ItineraryChatEditService {
                         matchesPlace(target, c.name(), c.nameKo(), c.labels(), true), false));
             }
             // 가까운 후보에 없으면 그날 도시 전체에서 이름으로 (12-04: "니조성을 후시미 이나리로"에 근처 신사만 보여주던 것)
-            if (target != null && options.stream().noneMatch(Scored::matches)) {
+            // "후시미 이나리 신사"처럼 이름을 말했으면 종류(신사)만 맞는 근처 후보로는 안 된다 (12-05)
+            boolean properName = namesProperPlace(target);
+            if (target != null && (properName
+                    ? options.stream().noneMatch(o -> namesPlace(target, o.name(), o.nameKo(), null))
+                    : options.stream().noneMatch(Scored::matches))) {
                 AttractionCandidatesResponseDto named = attractionEditService.candidates(userId, tripId, stop.stopId(),
                         a -> namesPlace(target, a.getName(), a.getNameKo(), a.getNameEn()));
                 if (named != null && !named.candidates().isEmpty()) {
@@ -2401,6 +2405,14 @@ public class ItineraryChatEditService {
         if (contains(name, t) || contains(nameEn, t) || contains(nameKo, core)) return true;
         String ko = nameKo == null ? "" : PLACE_SUFFIX.matcher(squeeze(nameKo)).replaceFirst("");
         return ko.length() >= 3 && core.contains(ko);
+    }
+
+    /** "후시미 이나리 신사"처럼 종류 말 앞에 이름이 붙어 있는지 ("신사"만이면 아니다) */
+    static boolean namesProperPlace(String target) {
+        if (target == null) return false;
+        String t = squeeze(target);
+        Matcher m = PLACE_SUFFIX.matcher(t);
+        return m.find() && m.start() >= 2;
     }
 
     /** 공백·대소문자를 무시하고 포함되는지 */
