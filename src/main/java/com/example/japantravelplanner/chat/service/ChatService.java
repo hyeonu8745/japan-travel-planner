@@ -231,6 +231,8 @@ public class ChatService {
 
         // ③-0 분위기는 묻지 않는다: AI 가 물어도 서버가 다음 질문으로 바꾼다 (12-02)
         reply = ReplyFlow.dropMoodQuestion(reply, constraints);
+        // ③-0-1 인원·날짜·예산·숙소·이동수단은 조건 화면에서 받았다: AI 가 물어도 지운다 (12-05)
+        reply = ReplyFlow.dropConditionQuestion(reply, constraints);
         // ③-0-1 비행기 시각을 조건에 넣었으면 도착·출발 시각을 묻지 않는다 (12-05)
         reply = ReplyFlow.dropTimeQuestion(reply, constraints,
                 trip.getArrivalFlightTime() != null || trip.getDepartureFlightTime() != null);

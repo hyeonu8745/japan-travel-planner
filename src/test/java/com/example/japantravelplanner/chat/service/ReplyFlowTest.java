@@ -44,6 +44,20 @@ class ReplyFlowTest {
     }
 
     @Test
+    void 조건_화면에서_받은_인원_예산_숙소는_다시_묻지_않는다() {
+        // 12-05 화면 시험: 조건에 인원을 넣었는데 "총 몇 분이 함께 여행하시나요?"
+        String reply = "걸어 다니는 데는 문제가 없으시군요. 관광지 이동은 편안하게 연출할 수 있도록 하겠습니다. 그리고 흡연 식당은 피해드릴게요. "
+                + "다른 분들과 함께 오시는데, 혹시 총 몇 분이 함께 여행하시나요?";
+        List<PreferenceConstraint> walked = List.of(c(ConstraintCategory.MOBILITY));
+
+        assertThat(ReplyFlow.dropConditionQuestion(reply, walked))
+                .startsWith("걸어 다니는 데는 문제가 없으시군요.").doesNotContain("몇 분").endsWith(ChatGreeting.WISH_QUESTION);
+        assertThat(ReplyFlow.dropConditionQuestion("좋아요. 숙소는 어디로 정하셨나요?", walked)).doesNotContain("숙소는");
+        assertThat(ReplyFlow.dropConditionQuestion("좋아요. 식비는 어느 정도로 생각하세요?", walked))
+                .isEqualTo("좋아요. 식비는 어느 정도로 생각하세요?");   // 식비 비율은 대화에서 묻는다
+    }
+
+    @Test
     void 이동을_알면_가고_싶은_곳을_묻고_그것도_알면_마지막_질문() {
         String reply = "알겠어요. 어떤 분위기를 좋아하세요?";
 

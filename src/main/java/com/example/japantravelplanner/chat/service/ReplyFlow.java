@@ -61,6 +61,19 @@ final class ReplyFlow {
         return dropQuestions(reply, constraints, MOOD);
     }
 
+    /**
+     * 여행 조건 화면에서 꼭 받는 것(인원·날짜·전체 예산·숙소·이동수단)을 묻는 질문 (12-05: 조건에 인원을 넣었는데
+     * "총 몇 분이 함께 여행하시나요?"). 식비 비율은 대화에서 묻는 것이라 여기 넣지 않는다
+     */
+    private static final Pattern CONDITION_QUESTION = Pattern.compile(
+            "몇\\s*(분|명)|인원|며칠|몇\\s*박|여행\\s*(기간|날짜|일정이\\s*언제)|언제\\s*(출발|떠나|가시)"
+                    + "|(총|전체|여행)\\s*예산|숙소(는|가|를)?\\s*(어디|정하|예약|잡)|이동\\s*수단|렌터카|렌트카");
+
+    /** 여행 조건에 이미 있는 것을 물으면 그 질문을 지우고 다음 질문으로 */
+    static String dropConditionQuestion(String reply, List<PreferenceConstraint> constraints) {
+        return dropQuestions(reply, constraints, CONDITION_QUESTION);
+    }
+
     private static String dropQuestions(String reply, List<PreferenceConstraint> constraints, Pattern topic) {
         if (reply == null) return null;
         Matcher m = QUESTION.matcher(reply);
