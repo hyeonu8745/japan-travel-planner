@@ -71,7 +71,9 @@ public class TravelTimeService {
                     TravelLeg ride = baseMode == LegMode.DRIVE ? driveLeg(straight) : transitLeg(straight);
                     boolean noLine = ride.mode() == LegMode.TRANSIT && straight <= CHECK_TRANSIT_METERS
                             && !hasTransit(points.get(i), points.get(j));
-                    legs[i][j] = ride.minutes() < walk.minutes() && !noLine ? ride : walk;
+                    // 대중교통도 정류장까지 걷는다 — 몇 분 아끼려고 타면 오히려 번거롭다 (렌터카는 그대로)
+                    int saving = ride.mode() == LegMode.TRANSIT ? props.getTransitMinSavingMinutes() : 1;
+                    legs[i][j] = ride.minutes() + saving <= walk.minutes() && !noLine ? ride : walk;
                 }
             }
         }

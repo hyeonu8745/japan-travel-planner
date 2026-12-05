@@ -126,4 +126,14 @@ class RestaurantFinderTest {
         assertThat(RestaurantFinder.mainGenres("つけ麺")).containsExactly("つけ麺");
         assertThat(RestaurantFinder.mainGenres(null)).isEmpty();
     }
+
+    @Test
+    void 낮_시간에_문을_여는지_영업시간_글로_본다() {
+        // 12-05 산넨자카: 낮 장사만 하는 가게는 예산이 저녁 칸에만 있어 점심 후보에서 빠졌다
+        assertThat(RestaurantFinder.opensForLunch("月・火・水・木・金 11:00 - 16:00 L.O. 料理15:00")).isTrue();
+        assertThat(RestaurantFinder.opensForLunch("11:30 - 15:30 L.O. 14:30 17:30 - 22:00")).isTrue();
+        assertThat(RestaurantFinder.opensForLunch("15:00 - 00:00 L.O. 料理23:00")).isFalse();
+        assertThat(RestaurantFinder.opensForLunch("17:00 - 23:00")).isFalse();
+        assertThat(RestaurantFinder.opensForLunch(null)).isFalse();
+    }
 }

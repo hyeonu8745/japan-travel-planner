@@ -191,7 +191,7 @@ public class RestaurantFinder {
             // 서서 마시는 가게·완전 예약제는 끼니로 넣지 않는다 (확장 데이터 표시, 11-18: 히로시마 저녁에 「立ち飲み」 맥줏집)
             if (Boolean.TRUE.equals(r.getStandingBar()) || Boolean.TRUE.equals(r.getReservationOnly())) continue;
 
-            Integer budgetMax = meal == Meal.LUNCH ? r.lunchMax() : r.dinnerMax();
+            Integer budgetMax = meal == Meal.LUNCH ? lunchBudget(r) : r.dinnerMax();
             if (budgetMax == null || budgetMax > maxYen) continue;   // 예산 정보 없음(점심 "-" 등)도 제외
 
             Set<String> genres = genresOf(r.genreOrBrand());
@@ -219,6 +219,32 @@ public class RestaurantFinder {
     }
 
     /** 음식 취향 가산 (11-29, FoodTaste) */
+    /**
+     * 점심 1인 예산 상한. 점심 값이 비어 있어도 낮 시간(12:00~13:30)에 문을 열면 저녁 값으로 본다
+     * (12-05: 산넨자카의 두부·소바·오차즈케 가게가 낮 장사만 해서 예산이 저녁 칸에만 있어 점심 후보에서 빠지던 것)
+     */
+    static Integer lunchBudget(Restaurant r) {
+        Integer lunch = r.lunchMax();
+        if (lunch != null || r.dinnerMax() == null) return lunch;
+        return opensForLunch(r.getBusinessHours()) ? r.dinnerMax() : null;
+    }
+
+    private static final java.util.regex.Pattern HOURS =
+            java.util.regex.Pattern.compile("(\\d{1,2}):(\\d{2})\\s*[-～~]\\s*(\\d{1,2}):(\\d{2})");
+
+    /** 타베로그 영업시간 글에 12:00~13:30을 덮는 시간대가 있는지 */
+    static boolean opensForLunch(String hours) {
+        if (hours == null) return false;
+        java.util.regex.Matcher m = HOURS.matcher(hours);
+        while (m.find()) {
+            int open = Integer.parseInt(m.group(1)) * 60 + Integer.parseInt(m.group(2));
+            int close = Integer.parseInt(m.group(3)) * 60 + Integer.parseInt(m.group(4));
+            if (close <= open) close += 24 * 60;
+            if (open <= 12 * 60 && close >= 13 * 60 + 30) return true;
+        }
+        return false;
+    }
+
     static double tasteBonus(Restaurant r, FoodTaste taste, Meal meal, Set<String> genres, int budgetMax, int maxYen) {
         if (taste == null) return 0;
         double bonus = 0;

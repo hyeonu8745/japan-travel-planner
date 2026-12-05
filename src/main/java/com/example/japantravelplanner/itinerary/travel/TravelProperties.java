@@ -22,6 +22,8 @@ public class TravelProperties {
     private double transitMetersPerMinute = 333;
     private double transitDetour = 1.3;
     private int transitOverheadMinutes = 8;
+    /** 대중교통이 걷기보다 이만큼은 빨라야 탄다 (12-05: 걸어 16분을 버스 2정거장 12분으로 보내던 것) */
+    private int transitMinSavingMinutes = 5;
     /** 이 거리(우회 포함)를 넘는 부분은 더 빠른 속도로 (도시 사이 쾌속 열차, 12-05) */
     private double transitLongMeters = 10_000;
     private double transitLongMetersPerMinute = 800;

@@ -37,6 +37,15 @@ class TravelTimeServiceTest {
     }
 
     @Test
+    void 몇_분_아끼려고_대중교통을_타지_않는다() {
+        // 12-05 기요미즈데라 → 식당 1km 남짓: 걸어 16분인데 버스 2정거장 "대중교통 12분"으로 나오던 것
+        TravelPoint kiyomizu = new TravelPoint("清水寺", 34.9949, 135.7850);
+        TravelPoint lunch = new TravelPoint("식당", 35.0000, 135.7760);
+        TravelLeg leg = service.buildMatrix(List.of(kiyomizu, lunch), LegMode.TRANSIT, 10).get(0, 1);
+        assertThat(leg.mode()).isEqualTo(LegMode.WALK);
+    }
+
+    @Test
     void 탈_노선이_없는_가까운_곳은_도보_기준이_짧아도_걸어간다() {
         // 12-02 나고야성 → 근처 카페: "대중교통 16분"인데 지도에 경로가 없었다. 노선 데이터는 있는데 두 곳 사이를 잇는 노선이 없을 때
         var graph = new com.example.japantravelplanner.itinerary.transit.TransitGraph(
