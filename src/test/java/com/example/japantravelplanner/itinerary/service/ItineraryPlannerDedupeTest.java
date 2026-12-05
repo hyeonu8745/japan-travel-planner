@@ -64,6 +64,17 @@ class ItineraryPlannerDedupeTest {
         assertThat(ItineraryPlanner.withoutUsed(day, Set.of(), Set.of()).candidates()).containsExactly(weakMust, good);
     }
 
+    @Test
+    void 기준을_넘는_곳이_하나도_없으면_약한_곳이라도_남겨_빈_날을_만들지_않는다() {
+        // 12-05 동선 점검: 마지막 날 숙소 근처 백화점·작은 도시의 남은 곳이 모두 기준 아래라 38일이 통째로 비었다
+        ScoredAttraction store = scored(1, "大丸 神戸店", ItineraryPlanner.MIN_FILL_SCORE - 0.3, false);
+        ScoredAttraction plaza = scored(2, "センタープラザ", ItineraryPlanner.MIN_FILL_SCORE - 0.5, false);
+        ScoredAttraction used = scored(3, "生田神社", 5.0, false);
+        DayZone day = new DayZone(4, LocalDate.of(2026, 12, 10), TripZone.SHINJUKU, List.of(store, plaza, used));
+
+        assertThat(ItineraryPlanner.withoutUsed(day, Set.of(3L), Set.of()).candidates()).containsExactly(store, plaza);
+    }
+
     // ── 늦은 점심 뒤 시내 후보 (11-29 미야지마) ──
 
     private static final org.locationtech.jts.geom.GeometryFactory GF =

@@ -360,12 +360,17 @@ public class ItineraryPlanner {
 
     /** 앞 날짜에 들어간 관광지, 같은 가게의 다른 지점(忍者体験カフェ原宿 ↔ 浅草), 그날 문을 닫는 곳, 약한 후보를 후보에서 뺀다 */
     static DayZone withoutUsed(DayZone day, Set<Long> usedIds, Set<String> usedBrands) {
-        List<ScoredAttraction> kept = day.candidates().stream()
-                        .filter(c -> Boolean.TRUE.equals(c.attraction().getMustSee()) || c.score() >= MIN_FILL_SCORE)
+        List<ScoredAttraction> open = day.candidates().stream()
                         .filter(c -> !SeasonalClosures.closedOn(c.attraction(), day.date()))   // 그날 닫는 곳 (11-22)
                         .filter(c -> !usedIds.contains(c.attraction().getId()))
                         .filter(c -> !usedBrands.contains(BrandKey.of(c.attraction().getName())))
                         .toList();
+        List<ScoredAttraction> kept = open.stream()
+                        .filter(c -> Boolean.TRUE.equals(c.attraction().getMustSee()) || c.score() >= MIN_FILL_SCORE)
+                        .toList();
+        // 점수 기준을 넘는 곳이 하나도 없으면 기준 아래도 둔다 (12-05 동선 점검: 마지막 날 숙소 근처 백화점·작은 도시의 남은 곳이
+        // 모두 4.5 아래라 하루가 통째로 비었다. 빈 날보다 덜 유명한 곳이라도 있는 게 낫다)
+        if (kept.isEmpty()) kept = open;
         if (kept.size() == day.candidates().size()) return day;   // 뺄 것이 없으면 그대로
         return new DayZone(day.dayNumber(), day.date(), day.zone(), kept, day.partner());
     }
