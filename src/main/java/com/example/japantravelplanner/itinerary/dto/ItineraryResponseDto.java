@@ -511,16 +511,21 @@ public record ItineraryResponseDto(
     }
 
     /**
-     * 그날 관광지로 넣은 구글 장소 중 어느 지역 반경에도 없는 곳의 이름 (11-30: 지브리 파크만 가는 날 제목이 예전 지역 이름 그대로였다).
+     * 그날 관광지(구글 장소·우리 데이터) 중 어느 지역 반경에도 없는 곳의 이름 (11-30: 지브리 파크만 가는 날 제목이 예전 지역 이름 그대로였다).
      * 지역 반경 안에 있는 구글 장소는 zonesOf 가 그 지역으로 센다
      */
     static List<String> outsidePlaces(ItineraryDay day) {
         List<String> names = new java.util.ArrayList<>();
         for (ItineraryStop stop : day.getStops()) {
-            if (stop.getType() != StopType.ATTRACTION || !stop.isGooglePlace()) continue;
-            org.locationtech.jts.geom.Point p = stop.placeLocation();
-            if (p != null && TripZone.nearest(p.getY(), p.getX()).isPresent()) continue;
-            String name = stop.getPlaceNameKo() != null && !stop.getPlaceNameKo().isBlank() ? stop.getPlaceNameKo() : stop.getPlaceName();
+            if (stop.getType() != StopType.ATTRACTION) continue;
+            // 우리 데이터 관광지도 지역 밖일 수 있다 (12-05: 지브리 파크 가는 날 제목이 "나고야항·레고랜드"로 남던 것)
+            var a = stop.getAttraction();
+            if (!stop.isGooglePlace() && a == null) continue;
+            org.locationtech.jts.geom.Point p = stop.isGooglePlace() ? stop.placeLocation() : a.getLocation();
+            if (p == null || TripZone.nearest(p.getY(), p.getX()).isPresent()) continue;
+            String name = stop.isGooglePlace()
+                    ? (stop.getPlaceNameKo() != null && !stop.getPlaceNameKo().isBlank() ? stop.getPlaceNameKo() : stop.getPlaceName())
+                    : (a.getNameKo() != null && !a.getNameKo().isBlank() ? a.getNameKo() : a.getName());
             if (name != null && !names.contains(name)) names.add(name);
         }
         return names;
@@ -533,7 +538,9 @@ public record ItineraryResponseDto(
                 org.locationtech.jts.geom.Point p = stop.placeLocation();
                 return p != null && TripZone.nearest(p.getY(), p.getX()).isPresent();
             }
-            return stop.getAttraction() != null;
+            if (stop.getAttraction() == null) return false;
+            org.locationtech.jts.geom.Point p = stop.getAttraction().getLocation();
+            return p == null || TripZone.nearest(p.getY(), p.getX()).isPresent();
         });
     }
 

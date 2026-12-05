@@ -76,6 +76,19 @@ class ItineraryResponseZonesTest {
     }
 
     @Test
+    void 지역_밖_우리_데이터_관광지도_제목에_그_장소_이름() {
+        // 12-05: "6일차 지브리 파크 갈거야" 로 바꾼 날 제목이 "나고야항·레고랜드" 그대로였다 (지브리 파크가 우리 데이터 관광지)
+        ItineraryDay day = ItineraryDay.create(6, LocalDate.of(2027, 1, 16), TripZone.ASAKUSA_UENO,
+                null, null, null, List.of(), List.of());
+        Attraction a = Attraction.builder().id(1L).name("ジブリパーク").nameKo("지브리 파크").types("amusement_park")
+                .location(GF.createPoint(new Coordinate(137.0857, 35.1716))).build();
+        day.addStop(ItineraryStop.builder().stopOrder(1).type(StopType.ATTRACTION).attraction(a)
+                .arrivalTime(LocalTime.of(10, 0)).departureTime(LocalTime.of(16, 0)).stayMinutes(360)
+                .travelMode(LegMode.TRANSIT).travelMinutes(40).travelDistanceMeters(15000).build());
+        assertThat(ItineraryResponseDto.outsidePlaces(day)).containsExactly("지브리 파크");
+    }
+
+    @Test
     void 지역_안_구글_장소는_그_지역으로_센다() {
         ItineraryDay day = ItineraryDay.create(1, LocalDate.of(2026, 10, 13), TripZone.GINZA_TOKYO,
                 null, null, null, List.of(), List.of());
