@@ -32,6 +32,14 @@ public final class StayTimes {
             "ワーナー ブラザース スタジオツアー東京 - メイキング・オブ・ハリー・ポッター", 240,
             "東映太秦映画村", 180);
 
+    /**
+     * 종류 기본값(절·신사 50분)으로는 모자라는 넓은 곳의 기본 체류 시간 (여행 속도 배율은 곱한다).
+     * 12-05 사용자: 기요미즈데라는 본당·오토와 폭포·산넨자카까지 보느라 오래 걸리고, 후시미 이나리는 센본도리이 구경 90분 정도
+     */
+    static final Map<String, Integer> BASE_MINUTES = Map.of(
+            "清水寺", 120,
+            "伏見稲荷大社", 90);
+
     private static final Map<Set<String>, Integer> RULES = new LinkedHashMap<>();
 
     static {
@@ -56,6 +64,8 @@ public final class StayTimes {
         if (FullDayParks.isFullDay(attraction)) return FullDayParks.STAY_MINUTES;
         Integer fixed = FIXED_MINUTES.get(attraction.getName());
         if (fixed != null) return fixed;
+        Integer base = BASE_MINUTES.get(attraction.getName());
+        if (base != null && "KYOTO".equals(String.valueOf(attraction.getCity()))) return scaled(base, multiplier);
         return scaled(baseOf(attraction.typesOrKind()), multiplier);
     }
 

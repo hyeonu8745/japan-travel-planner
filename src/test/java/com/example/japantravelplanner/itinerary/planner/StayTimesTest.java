@@ -59,4 +59,18 @@ class StayTimesTest {
         assertThat(StayTimes.of(misen, 1.0)).isEqualTo(120);
         assertThat(StayTimes.of(misen, 0.8)).isEqualTo(120);   // 탈것·산길 시간은 여행 속도와 상관없음
     }
+
+    @Test
+    void 기요미즈데라와_후시미_이나리는_넓어서_더_오래_머문다() {
+        // 12-05 사용자: 절·신사 기본 50분으로는 기요미즈데라·후시미 이나리를 다 못 본다
+        var kiyomizu = com.example.japantravelplanner.attraction.entity.Attraction.builder().name("清水寺").types("buddhist_temple")
+                .city(com.example.japantravelplanner.trip.region.City.KYOTO).build();
+        var inari = com.example.japantravelplanner.attraction.entity.Attraction.builder().name("伏見稲荷大社").types("shinto_shrine")
+                .city(com.example.japantravelplanner.trip.region.City.KYOTO).build();
+        var osaka = com.example.japantravelplanner.attraction.entity.Attraction.builder().name("清水寺").types("buddhist_temple")
+                .city(com.example.japantravelplanner.trip.region.City.OSAKA).build();
+        org.assertj.core.api.Assertions.assertThat(StayTimes.of(kiyomizu, 1.0)).isEqualTo(120);
+        org.assertj.core.api.Assertions.assertThat(StayTimes.of(inari, 1.3)).isEqualTo(115);
+        org.assertj.core.api.Assertions.assertThat(StayTimes.of(osaka, 1.0)).isEqualTo(50);
+    }
 }
