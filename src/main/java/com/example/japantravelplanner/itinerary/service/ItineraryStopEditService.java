@@ -394,9 +394,10 @@ public class ItineraryStopEditService {
      */
     public ItineraryResponseDto chooseTransfer(Long userId, Long tripId, int dayNumber, String kind, String key) {
         boolean go;
-        if ("DAY_TRIP_GO".equals(kind)) go = true;
-        else if ("DAY_TRIP_BACK".equals(kind)) go = false;
-        else throw new BadRequestException("경로를 고를 수 있는 이동이 아니에요. (DAY_TRIP_GO · DAY_TRIP_BACK)");
+        // 공항 ↔ 숙소도 (12-05). 공항 → 숙소 는 go 칸, → 공항 은 back 칸에 둔다
+        if ("DAY_TRIP_GO".equals(kind) || "AIRPORT_TO_HOTEL".equals(kind)) go = true;
+        else if ("DAY_TRIP_BACK".equals(kind) || "HOTEL_TO_AIRPORT".equals(kind)) go = false;
+        else throw new BadRequestException("경로를 고를 수 있는 이동이 아니에요. (DAY_TRIP_GO · DAY_TRIP_BACK · AIRPORT_TO_HOTEL · HOTEL_TO_AIRPORT)");
         return versions.locked(tripId, () -> {
             TripAccess.owned(tripRepository, userId, tripId);
             Itinerary latest = versions.latest(tripId);
@@ -409,7 +410,7 @@ public class ItineraryStopEditService {
                     .anyMatch(t -> choice == null || t.routeOptions().stream().anyMatch(o -> o.key().equals(choice)));
             if (!known) {
                 // 트랜잭션이 되돌려 저장하지 않는다
-                throw new BadRequestException(choice == null ? "이 날에는 당일치기 이동이 없어요."
+                throw new BadRequestException(choice == null ? "이 날에는 그 이동이 없어요."
                         : "고를 수 있는 경로가 아니에요. 일정을 새로 불러온 뒤 다시 골라 주세요.");
             }
             log.info("[Itinerary] 당일치기 경로 고르기 tripId={} DAY{} {} {}", tripId, dayNumber, kind, choice == null ? "추천으로" : choice);

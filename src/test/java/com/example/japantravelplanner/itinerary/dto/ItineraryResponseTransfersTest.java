@@ -170,4 +170,32 @@ class ItineraryResponseTransfersTest {
                 (a, b, c, d) -> { throw new AssertionError("찾지 않아야 한다"); }))
                 .allSatisfy(t -> assertThat(t.route()).isNull());
     }
+
+    @Test
+    void 공항과_숙소_사이도_경로와_길찾기가_붙는다() {
+        // 12-05: 첫날·마지막 날 공항 가는 길이 글자로만 나왔다. 마지막 날 짐을 다른 곳에 맡겼으면 그곳에서 출발
+        var gf = new org.locationtech.jts.geom.GeometryFactory(new org.locationtech.jts.geom.PrecisionModel(), 4326);
+        Trip tokyo = Trip.builder().arrivalAirport("HND").arrivalFlightTime(LocalTime.of(10, 30))
+                .departureAirport("NRT").departureFlightTime(LocalTime.of(19, 0))
+                .accommodationLocation(gf.createPoint(new org.locationtech.jts.geom.Coordinate(139.70, 35.69))).build();
+        List<double[]> asked = new java.util.ArrayList<>();
+        var plan = new com.example.japantravelplanner.itinerary.transit.TransitPlan("羽田空港", null, 200, "新宿", null, 300, List.of());
+        ItineraryResponseDto.TransitLookup lookup = (fLat, fLng, tLat, tLng) -> {
+            asked.add(new double[]{fLat, fLng, tLat, tLng});
+            return java.util.Optional.of(plan);
+        };
+
+        var first = ItineraryResponseDto.transfersOf(tokyo, day(1, LocalTime.of(12, 35)), 3, lookup).stream()
+                .filter(t -> t.kind().equals("AIRPORT_TO_HOTEL")).findFirst().orElseThrow();
+        assertThat(first.route()).isEqualTo(plan);
+        assertThat(first.mapsUrl()).contains("travelmode=transit");
+        assertThat(asked.get(asked.size() - 1)[2]).isEqualTo(35.69);           // 숙소에 도착
+
+        ItineraryDay last = day(3, LocalTime.of(9, 30));
+        last.keepLuggageAt("산노미야역", 34.69, 135.19, 60);
+        var leave = ItineraryResponseDto.transfersOf(tokyo, last, 3, lookup).stream()
+                .filter(t -> t.kind().equals("HOTEL_TO_AIRPORT")).findFirst().orElseThrow();
+        assertThat(leave.route()).isEqualTo(plan);
+        assertThat(asked.get(asked.size() - 1)[0]).isEqualTo(34.69);           // 짐 맡긴 곳에서 출발
+    }
 }

@@ -411,6 +411,10 @@ public record ItineraryResponseDto(
                 .map(com.example.japantravelplanner.trip.entity.TripStay::getLocation)
                 .orElse(trip.getAccommodationLocation());
         return steps.stream().map(st -> {
+            // 공항 ↔ 숙소(짐 맡긴 곳)도 경로·길찾기 (12-05: 첫날·마지막 날 공항 가는 길이 글자만 있었다)
+            if (hotel != null && (st.kind().equals("AIRPORT_TO_HOTEL") || st.kind().equals("HOTEL_TO_AIRPORT"))) {
+                return airportTransfer(trip, day, st, hotel, transit);
+            }
             if (dayTrip.isEmpty() || hotel == null
                     || !(st.kind().equals("DAY_TRIP_GO") || st.kind().equals("DAY_TRIP_BACK"))) {
                 return new TransferDto(st.time(), st.kind(), st.label(), st.position());
@@ -439,6 +443,32 @@ public record ItineraryResponseDto(
             return new TransferDto(st.time(), st.kind(), st.label(), st.position(), route,
                     mapsUrl(fromLat, fromLng, toLat, toLng, LegMode.TRANSIT), options, route == null ? null : route.key(), train);
         }).toList();
+    }
+
+    /**
+     * 공항 → 숙소(첫날) · 숙소 또는 짐 맡긴 곳 → 공항(마지막 날) 단계에 대중교통 경로 후보와 길찾기 링크를 붙인다.
+     * 고른 경로는 당일치기와 같은 칸 (공항 → 숙소 = go, → 공항 = back)
+     */
+    private static TransferDto airportTransfer(Trip trip, ItineraryDay day, AirportPlan.Step st,
+                                               org.locationtech.jts.geom.Point hotel, TransitLookup transit) {
+        boolean arrival = st.kind().equals("AIRPORT_TO_HOTEL");
+        var airport = arrival ? trip.arrivalAirportInfo() : trip.departureAirportInfo();
+        if (airport.isEmpty()) return new TransferDto(st.time(), st.kind(), st.label(), st.position());
+        double placeLat = hotel.getY(), placeLng = hotel.getX();
+        if (!arrival && day.getLuggageLat() != null && day.getLuggageLng() != null) {
+            placeLat = day.getLuggageLat();
+            placeLng = day.getLuggageLng();
+        }
+        double fromLat = arrival ? airport.get().lat() : placeLat, fromLng = arrival ? airport.get().lng() : placeLng;
+        double toLat = arrival ? placeLat : airport.get().lat(), toLng = arrival ? placeLng : airport.get().lng();
+        List<RouteOptionDto> options = (transit == null ? TransitLookup.NONE : transit)
+                .options(fromLat, fromLng, toLat, toLng).stream()
+                .map(o -> new RouteOptionDto(o.route().key(), o.kind(), o.label(), o.route())).toList();
+        String chosen = arrival ? day.getGoTransitChoice() : day.getBackTransitChoice();
+        TransitPlan route = options.stream().filter(o -> o.key().equals(chosen)).findFirst()
+                .or(() -> options.stream().findFirst()).map(RouteOptionDto::route).orElse(null);
+        return new TransferDto(st.time(), st.kind(), st.label(), st.position(), route,
+                mapsUrl(fromLat, fromLng, toLat, toLng, LegMode.TRANSIT), options, route == null ? null : route.key(), null);
     }
 
     /**
