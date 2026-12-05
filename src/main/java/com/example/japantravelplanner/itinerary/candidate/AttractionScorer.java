@@ -105,9 +105,10 @@ public class AttractionScorer {
                 .orElse(4.0);
 
         List<ScoredAttraction> result = new ArrayList<>();
+        java.util.Set<Long> wantedIds = wanted.pick(attractions);
         for (Attraction a : attractions) {
             // 이름으로 말한 곳은 인기도·리뷰 기준이 없어도 후보 (12-05: 새로 넣은 지브리 파크는 인기도·리뷰가 비어 있다)
-            boolean wants = wanted.wants(a) && a.getLocation() != null && !SensitivePlaces.isExcluded(a.getName())
+            boolean wants = a.getId() != null && wantedIds.contains(a.getId()) && a.getLocation() != null && !SensitivePlaces.isExcluded(a.getName())
                     && a.getGoogleMatchStatus() != GoogleMatchStatus.CLOSED;
             if (!wants && !isCandidate(a)) continue;
             if (a.getId() != null && visited.contains(a.getId())) continue;   // 다녀온 곳 (취향)

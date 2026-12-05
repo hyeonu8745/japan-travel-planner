@@ -28,8 +28,8 @@ public record WantedPlaces(List<String> texts) {
     /** 이름 뒤의 이 말은 가고 싶지 않다는 뜻 */
     private static final Pattern NOT_WANTED = Pattern.compile("^.{0,6}(말고|빼|제외|안가|안갈|싫|별로|패스|가봤|다녀왔)");
 
-    /** 이름 끝의 이 말은 떼고도 맞춰 본다 ("후시미 이나리 대사" ↔ "후시미 이나리 신사") */
-    private static final Pattern SHRINE_SUFFIX = Pattern.compile("(신사|대사|신궁|텐만구|사원)$");
+    /** 이름 끝의 이 말은 떼고도 맞춰 본다 ("후시미 이나리 다이샤" ↔ "후시미 이나리 신사", 12-05 PC 이름) */
+    private static final Pattern SHRINE_SUFFIX = Pattern.compile("(신사|대사|다이샤|신궁|진구|진자|텐만구|사원)$");
 
     public static WantedPlaces from(List<PreferenceConstraint> constraints) {
         if (constraints == null || constraints.isEmpty()) return NONE;
@@ -57,6 +57,27 @@ public record WantedPlaces(List<String> texts) {
             if (!core.equals(name) && core.length() >= 3 && mentioned(core)) return true;
         }
         return false;
+    }
+
+    /**
+     * 이름이 같은 곳이 여러 도시에 있으면 가장 유명한 곳만 (12-05: 오사카의 작은 절 清水寺 가 "기요미즈데라"로 맞아
+     * 오사카 첫날에 들어가고, 같은 이름이라 교토의 기요미즈데라가 빠졌다). 반환 = 가고 싶은 곳 id
+     */
+    public java.util.Set<Long> pick(java.util.Collection<Attraction> attractions) {
+        java.util.Map<String, Attraction> best = new java.util.HashMap<>();
+        if (texts.isEmpty()) return java.util.Set.of();
+        for (Attraction a : attractions) {
+            if (a.getId() == null || a.getName() == null || !wants(a)) continue;
+            best.merge(squeeze(a.getName()), a, (x, y) -> fame(y) > fame(x) ? y : x);
+        }
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        best.values().forEach(a -> ids.add(a.getId()));
+        return ids;
+    }
+
+    private static double fame(Attraction a) {
+        return (a.isMustSee() ? 1_000_000 : 0) + (a.getPopularity() == null ? 0 : a.getPopularity()) * 1000
+                + (a.getReviewCnt() == null ? 0 : a.getReviewCnt() / 1000.0);
     }
 
     private boolean mentioned(String name) {

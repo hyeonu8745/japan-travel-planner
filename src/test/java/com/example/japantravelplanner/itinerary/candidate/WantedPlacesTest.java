@@ -61,4 +61,15 @@ class WantedPlacesTest {
                 said("나고야에서는 지브리 파크에 가고 싶음"));
         assertThat(wanted).extracting(s -> s.attraction().getName()).containsExactly("ジブリパーク", "名古屋城");
     }
+
+    @Test
+    void 이름이_같은_곳은_가장_유명한_곳만이고_다이샤도_신사로_맞춘다() {
+        // 12-05 PC: 오사카의 작은 절 清水寺 도 "기요미즈데라"라 오사카 첫날에 들어가고 교토 기요미즈데라가 빠졌다,
+        // PC 의 한국어 이름 "후시미 이나리 다이샤"가 "후시미 이나리 신사"와 맞지 않았다
+        WantedPlaces wanted = said("교토 야사카 신사 기요미즈데라 후시미 이나리 신사 가고 싶어요");
+        Attraction kyoto = place(1, "清水寺", "기요미즈데라", AttractionKind.TEMPLE, 77, 34.9949, 135.7850);
+        Attraction osaka = place(887, "清水寺", "기요미즈데라", AttractionKind.TEMPLE, 2, 34.6489, 135.5108);
+        Attraction inari = place(2579, "伏見稲荷大社", "후시미 이나리 다이샤", AttractionKind.SHRINE, 10, 34.967, 135.773);
+        assertThat(wanted.pick(List.of(osaka, kyoto, inari))).containsExactlyInAnyOrder(1L, 2579L);
+    }
 }
