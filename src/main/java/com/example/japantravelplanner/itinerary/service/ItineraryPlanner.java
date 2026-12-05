@@ -394,7 +394,10 @@ public class ItineraryPlanner {
         List<com.example.japantravelplanner.attraction.entity.Attraction> all = attractionRepository.findAll();
         List<Interest> interests = interestsOf(trip);
         java.util.Set<Wish> wishes = Wish.from(constraints);
-        List<ScoredAttraction> scored = scorer.score(all, interests, wishes, trip.getBaseCity(), trip.tasteOrNone());
+        // 취향 대화에서 이름으로 말한 곳 (12-05: 후시미 이나리·지브리 파크를 말했는데 니조성·레고랜드가 들어갔다)
+        com.example.japantravelplanner.itinerary.candidate.WantedPlaces wanted =
+                com.example.japantravelplanner.itinerary.candidate.WantedPlaces.from(constraints);
+        List<ScoredAttraction> scored = scorer.score(all, interests, wishes, trip.getBaseCity(), trip.tasteOrNone(), wanted);
         int days = daysOf(trip);
         int perDay = trip.getTravelPace().attractionsPerDay();
         double range = dayZonePlanner.rangeMeters(compact, trip.getTransportMode() == TransportMode.RENTAL_CAR);
@@ -402,7 +405,7 @@ public class ItineraryPlanner {
         DayTrips.Assignment assignment = DayTrips.assign(trip, days, lastDayFree);
         Map<City, List<ScoredAttraction>> byCity = new java.util.EnumMap<>(City.class);
         for (City city : assignment.byDay().values()) {
-            byCity.put(city, scorer.score(all, interests, wishes, city, trip.tasteOrNone()));
+            byCity.put(city, scorer.score(all, interests, wishes, city, trip.tasteOrNone(), wanted));
         }
 
         // 숙소 도시로 도는 날의 실제 날짜 (당일치기 날을 뺀 날): 그날 닫는 관광지를 날짜로 판단한다 (11-29)

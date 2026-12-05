@@ -530,6 +530,11 @@ public class ItineraryChatEditService {
                     options.add(new Scored(c.id(), false, c.name(), c.nameKo(),
                             attractionDetail(c.labels(), c.travel(), c.fitsInDay()), true, false));
                 }
+            } else {
+                // 추천 후보 기준 밖(테마파크·지역 밖·새로 넣은 곳)이어도 이름으로 말했으면 우리 데이터에서 찾아 넣는다
+                // (12-05: "6일차 지브리 파크 가고 싶어" → 근처 수족관을 권했다)
+                Outcome byName = addByName(userId, tripId, snapshot, day, command.afterRef(), target);
+                if (byName != null) return byName;
             }
         }
         return propose(snapshot, PendingEdit.ADD, null, day, position, "DAY" + day + "에 넣을 곳", null, target, options);
@@ -821,6 +826,8 @@ public class ItineraryChatEditService {
     private static final Pattern DAY_WORDS = Pattern.compile(
             "[1-9]\\s*(일\\s*[차챠]|일째|번째\\s*날|날)|day\\s*[1-9]|첫\\s*날|첫째|둘째|셋째|넷째|다섯째|여섯째|일곱째|마지막\\s*날|이튿날"
                     + "|사흘|나흘|닷새|오늘|내일|그날|그\\s*날|이날", Pattern.CASE_INSENSITIVE);
+    /** "B보다 먼저", "B 전에 갈래", "B 앞에" → B 앞으로 */
+    private static final Pattern BEFORE_TALK = Pattern.compile("보다\\s*(먼저|앞|일찍)|전에\\s*(가|갈|들|보)|앞에|앞으로\\s*(가|옮|넣|와)|먼저\\s*(가|갈|들|보)");
     /** 머무는 시간을 말하는 표현 */
     private static final Pattern STAY_WORDS = Pattern.compile("분|시간|짧게|길게|오래|빨리|잠깐|여유");
     /** "기요미즈데라 가는 길에", "산넨자카 쪽에서" → 끼니를 먹을 곳 */
@@ -864,6 +871,16 @@ public class ItineraryChatEditService {
             if (area.find()) return new EditCommand("REPLACE", ref.ref(), null, ref.day(), area.group(1) + " 근처", null, null, "");
         }
         String text = squeeze(content);
+        // "아사카 신사를 기요미즈데라보다 먼저 갈래" 를 기요미즈데라 "뒤로"로 읽었다 → 기요미즈데라 앞으로 (12-05)
+        if ("MOVE".equals(intent) && command.afterRef() != null && BEFORE_TALK.matcher(content).find()) {
+            StopRef after = snapshot.refs().get(normalizeRef(command.afterRef()));
+            if (after != null && after != ref && after.day() == ref.day() && !nameHits(after, text).isEmpty()) {
+                String before = after.index() == 0 ? "START" : "D" + after.day() + "-" + after.index();
+                if (before.equals(ref.ref())) before = ref.index() == 0 ? "START" : "D" + ref.day() + "-" + ref.index();
+                return new EditCommand("MOVE", ref.ref(), before, command.day(), command.target(), command.slot(),
+                        command.choiceIndex(), command.clarifyQuestion(), command.reply(), null);
+            }
+        }
         boolean meal = ref.type() != StopType.ATTRACTION;
         // "셋째 날 스카이트리 보고 바로 센소지 갈래" 를 스카이트리를 옮기기로 읽었다 → 센소지를 그날 스카이트리 뒤로
         Integer saidDay = dayIn(content);
@@ -1479,6 +1496,31 @@ public class ItineraryChatEditService {
 
     private static final String PlaceItem_ATTRACTION = com.example.japantravelplanner.place.PlaceItem.ATTRACTION;
 
+    /** 이름으로 말한 관광지를 여행 도시 전체에서 찾아 넣자고 한다. 하루를 다 쓰는 곳이면 그날을 그곳 중심으로 다시 짠다 (못 찾으면 null) */
+    private Outcome addByName(Long userId, Long tripId, Snapshot snapshot, int day, String afterRef, String target) {
+        if (placeSearch == null || target == null) return null;
+        String core = PLACE_SUFFIX.matcher(squeeze(target)).replaceFirst("");
+        List<com.example.japantravelplanner.place.PlaceItem> found = readTransaction.execute(st -> {
+            Trip trip = tripRepository.findById(tripId).orElse(null);
+            if (trip == null) return List.<com.example.japantravelplanner.place.PlaceItem>of();
+            List<com.example.japantravelplanner.place.PlaceItem> r = placeSearch.search(trip, target, PlaceItem_ATTRACTION, 3);
+            if (r.isEmpty() && core.length() >= 2) r = placeSearch.search(trip, core, PlaceItem_ATTRACTION, 3);
+            return r;
+        });
+        if (found == null || found.isEmpty()) return null;
+        var p = found.get(0);
+        if (p.id() != null && com.example.japantravelplanner.itinerary.candidate.FullDayParks.NAMES.contains(p.name())) {
+            EditCommand.DayPlan plan = new EditCommand.DayPlan(day, List.of(display(p.nameKo(), p.name())), null, null, null,
+                    "KEEP", null, null, "KEEP", null, null, List.of(), null, null);
+            return proposePlan(userId, tripId, snapshot, new EditCommand("PLAN", null, null, day, null, null, null, null, "",
+                    List.of(), List.of(plan)));
+        }
+        String name = display(p.nameKo(), p.name()) + (p.cityLabel() == null ? "" : " (" + p.cityLabel() + ")");
+        PendingEdit.Item item = new PendingEdit.Item(ADD_PLACE, day, "A:" + p.id(), null, null, p.id(), PlaceItem_ATTRACTION, name);
+        log.info("[ChatEdit] 이름으로 찾은 관광지 넣기 제안 tripId={} DAY{} {}", tripId, day, p.name());
+        return proposeLinkAdd(snapshot, item, day, afterRef, null);
+    }
+
     /** 링크 장소를 그날 어디에 넣을지 정해서 묻는다 (관광지 = 저녁 앞, 식당 = 비어 있는 끼니 자리, 카페 = 저녁 앞) */
     private Outcome proposeLinkAdd(Snapshot snapshot, PendingEdit.Item item, int day, String afterRef, String slot) {
         DayView view = snapshot.day(day);
@@ -2026,10 +2068,13 @@ public class ItineraryChatEditService {
         List<PendingEdit.Item> items = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         int n = 0;
+        java.util.Set<String> deleted = new java.util.HashSet<>();
         for (EditCommand.Step step : command.steps()) {
             if (++n > MAX_STEPS) break;
             try {
-                PendingEdit.Item item = batchItem(userId, tripId, snapshot, EditCommand.of(step));
+                EditCommand c = afterDeleted(snapshot, EditCommand.of(step), deleted);
+                PendingEdit.Item item = batchItem(userId, tripId, snapshot, c);
+                if (item != null && PendingEdit.DELETE.equals(item.kind())) deleted.add(normalizeRef(c.stopRef()));
                 if (item == null) skipped.add(stepLabel(step));
                 else items.add(item);
             } catch (BadRequestException | NotFoundException | ConflictException e) {
@@ -2046,6 +2091,23 @@ public class ItineraryChatEditService {
         PendingEdit pending = new PendingEdit(PendingEdit.BATCH, snapshot.version(), null, null, null, null, List.of(),
                 null, null, null, null, items);
         return Outcome.reply(sb.toString(), pending);
+    }
+
+    /**
+     * 같은 묶음에서 앞서 빼는 곳 "뒤로" 옮기라는 단계는 그 곳의 앞 항목 뒤로 (12-05: "니조성 빼고 아사카 신사를 그 자리로" →
+     * "니조성 뒤로"가 니조성이 빠진 뒤라 실패했다). 빼는 곳이 그날 맨 앞이면 맨 앞으로
+     */
+    static EditCommand afterDeleted(Snapshot snapshot, EditCommand c, java.util.Set<String> deleted) {
+        if (!"MOVE".equals(c.intent()) || c.afterRef() == null) return c;
+        String after = normalizeRef(c.afterRef());
+        while (after != null && deleted.contains(after)) {
+            StopRef gone = snapshot.refs().get(after);
+            if (gone == null) return c;
+            after = gone.index() == 0 ? "START" : "D" + gone.day() + "-" + gone.index();
+        }
+        return after == null || after.equals(normalizeRef(c.afterRef())) ? c
+                : new EditCommand(c.intent(), c.stopRef(), after, c.day(), c.target(), c.slot(), c.choiceIndex(),
+                c.clarifyQuestion(), c.reply(), null);
     }
 
     private static String stepLabel(EditCommand.Step step) {

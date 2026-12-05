@@ -547,6 +547,20 @@ def load_must_see():
     return rows
 
 
+# OSM 한국어 이름이 틀린 곳 (12-05: 八坂神社 가 OSM 에 "아사카 신사"로 있어 화면·채팅에 그대로 나왔다)
+NAME_KO_FIX = {
+    ("kyoto", "八坂神社"): "야사카 신사",
+}
+
+
+def fix_name_ko(out):
+    """OSM 한국어 이름이 틀린 곳을 바로잡는다"""
+    for a in out:
+        ko = NAME_KO_FIX.get((a.get("city"), a.get("name")))
+        if ko:
+            a["nameKo"] = ko
+
+
 def apply_must_see(out, rows=None):
     """꼭 가는 관광지 목록의 각 줄마다, 이름이 맞는 관광지 중 인기도가 가장 높은 곳에 mustSee 표시 + 인기도 하한. (표시 수, 못 찾은 줄)"""
     for a in out:
@@ -689,6 +703,7 @@ def clean_attractions():
     views = apply_views(out, rules)
     popular = apply_popular(out, rules)
     must = apply_must_see(out)
+    fix_name_ko(out)
     official = apply_official_info(out)
     photos = attach_photos(out)
     return out, excluded, noted, len(src), night + (official, views, photos, popular, must)

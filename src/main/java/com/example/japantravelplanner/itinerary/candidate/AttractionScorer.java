@@ -71,9 +71,32 @@ public class AttractionScorer {
         return score(attractions, interests, wishes, zone -> true, null);
     }
 
+    /**
+     * 일정 생성용 (12-05): 취향 대화에서 이름으로 말한 곳(wanted)은 큰 가산점, 지역 반경 밖이면 그 도시의 가장 가까운 지역에 붙이고,
+     * 하루짜리 테마파크·놀이공원은 테마파크 관심사를 고르거나 이름으로 말했을 때만 후보
+     */
+    public List<ScoredAttraction> score(List<Attraction> attractions, Collection<Interest> interests,
+                                        Collection<Wish> wishes, City city,
+                                        com.example.japantravelplanner.trip.entity.TripTaste taste, WantedPlaces wanted) {
+        return score(attractions, interests, wishes, zone -> zone.getCity() == city, taste,
+                wanted == null ? WantedPlaces.NONE : wanted, true);
+    }
+
     private List<ScoredAttraction> score(List<Attraction> attractions, Collection<Interest> interests,
                                          Collection<Wish> wishes, java.util.function.Predicate<TripZone> zoneFilter,
                                          com.example.japantravelplanner.trip.entity.TripTaste taste) {
+        return score(attractions, interests, wishes, zoneFilter, taste, WantedPlaces.NONE, false);
+    }
+
+    /** 놀이공원·하루짜리 테마파크인지 (가고 싶은 사람만 가는 곳) */
+    static boolean isAmusement(Attraction a) {
+        return FullDayParks.isFullDay(a) || a.getKind() == AttractionKind.THEME;
+    }
+
+    private List<ScoredAttraction> score(List<Attraction> attractions, Collection<Interest> interests,
+                                         Collection<Wish> wishes, java.util.function.Predicate<TripZone> zoneFilter,
+                                         com.example.japantravelplanner.trip.entity.TripTaste taste,
+                                         WantedPlaces wanted, boolean planning) {
         Set<Long> visited = taste == null ? Set.of() : taste.visitedIds();
         double mean = attractions.stream()
                 .filter(a -> a.getRating() != null)
@@ -83,14 +106,27 @@ public class AttractionScorer {
 
         List<ScoredAttraction> result = new ArrayList<>();
         for (Attraction a : attractions) {
-            if (!isCandidate(a)) continue;
+            // 이름으로 말한 곳은 인기도·리뷰 기준이 없어도 후보 (12-05: 새로 넣은 지브리 파크는 인기도·리뷰가 비어 있다)
+            boolean wants = wanted.wants(a) && a.getLocation() != null && !SensitivePlaces.isExcluded(a.getName())
+                    && a.getGoogleMatchStatus() != GoogleMatchStatus.CLOSED;
+            if (!wants && !isCandidate(a)) continue;
             if (a.getId() != null && visited.contains(a.getId())) continue;   // 다녀온 곳 (취향)
 
             double lat = a.getLocation().getY();
             double lng = a.getLocation().getX();
-            zoneAssigner.assign(lat, lng).filter(zoneFilter).ifPresent(zone -> {
+            // 놀이공원·테마파크는 가고 싶은 사람만 (12-05: 관심사를 안 골랐는데 USJ·레고랜드가 하루씩 들어갔다)
+            if (planning && !wants && isAmusement(a)
+                    && (interests == null || !interests.contains(Interest.THEME_PARK))) continue;
+            java.util.Optional<TripZone> assigned = zoneAssigner.assign(lat, lng).filter(zoneFilter);
+            if (assigned.isEmpty() && wants) {
+                assigned = java.util.Arrays.stream(TripZone.values()).filter(zoneFilter)
+                        .filter(z -> z.distanceTo(lat, lng) <= WantedPlaces.OUTSIDE_ZONE_METERS)
+                        .min(Comparator.comparingDouble(z -> z.distanceTo(lat, lng)));
+            }
+            assigned.ifPresent(zone -> {
                 double score = baseScore(a, mean, props)
-                        + interestBonus(a, interests) + wishBonus(a, wishes) + TasteScore.of(a, taste);
+                        + interestBonus(a, interests) + wishBonus(a, wishes) + TasteScore.of(a, taste)
+                        + (wants ? WantedPlaces.BONUS : 0);
                 result.add(new ScoredAttraction(a, zone, score));
             });
         }

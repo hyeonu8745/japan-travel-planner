@@ -17,7 +17,7 @@ import java.util.Set;
 public final class FullDayParks {
 
     /** 하루 일정으로 볼 곳 (관광지 이름 그대로) */
-    static final Set<String> NAMES = Set.of(
+    public static final Set<String> NAMES = Set.of(
             "ユニバーサル・スタジオ・ジャパン", "富士急ハイランド", "レゴランド・ジャパン",
             "東京ディズニーランド", "東京ディズニーシー",
             "ジブリパーク", "サンリオピューロランド");   // 12-04 테마 시설 보충

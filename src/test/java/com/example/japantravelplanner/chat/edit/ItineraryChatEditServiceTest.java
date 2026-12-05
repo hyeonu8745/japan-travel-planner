@@ -1198,6 +1198,48 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
+    void 넣을_후보에_없는_관광지도_이름으로_찾아_넣자고_한다() {
+        // 12-05: "6일차 지브리 파크 가고싶어" → 근처 수족관·박물관을 권했다
+        aiSays(command("ADD", null, null, 1, "후시미 이나리"));
+        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "東京国立博物館", List.of("박물관"), 4.5, 30000,
+                "주소", "台東区", "p", 35.72, 139.77, 90, new ItineraryResponseDto.TravelDto(LegMode.WALK, 6, 400, true),
+                20, true, true, null);
+        when(stopEditService.addCandidates(USER_ID, TRIP_ID, 1, 3))
+                .thenReturn(new com.example.japantravelplanner.itinerary.dto.AddAttractionCandidatesResponseDto(1, 3, false,
+                        List.of(museum)));
+        var search = mock(com.example.japantravelplanner.place.PlaceSearchService.class);
+        when(search.search(any(), eq("후시미 이나리"), eq("ATTRACTION"), anyInt())).thenReturn(List.of(
+                new com.example.japantravelplanner.place.PlaceItem("ATTRACTION", "OUR_DATA", 51L, null, "伏見稲荷大社", "후시미이나리",
+                        "KYOTO", "교토", "SHRINE", null, null, null, null, null, null, true, null, null, 34.967, 135.773)));
+        service.setPlaceSearch(search);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차에 후시미 이나리 가고 싶어");
+        assertThat(ask.assistantMessage().content()).contains("관광지(으)로 넣을까요?").contains("후시미이나리 (교토)")
+                .doesNotContain("東京国立博物館");
+
+        remember(lastAssistant());
+        when(stopEditService.addPlace(any(), any(), anyInt(), any())).thenReturn(edited);
+        service.handle(USER_ID, TRIP_ID, "네");
+        verify(stopEditService).addPlace(eq(USER_ID), eq(TRIP_ID), eq(1),
+                argThat(r -> r.id() == 51L && "OUR_DATA".equals(r.source()) && "ATTRACTION".equals(r.kind())));
+    }
+
+    @Test
+    void B보다_먼저는_B_앞으로_빼는_곳_뒤로는_그_앞_항목_뒤로() {
+        var snap = ChatEvalSet.snapshot("base");
+        // 12-05: "아사카 신사를 기요미즈데라보다 먼저" 를 기요미즈데라 뒤로 읽었다
+        EditCommand move = new EditCommand("MOVE", "D2-5", "D2-3", 2, null, null, null, null, "", null);
+        assertThat(ItineraryChatEditService.guard(snap, move, "2일차 기요미즈데라를 우에노 공원보다 먼저 갈래").afterRef()).isEqualTo("D2-2");
+        assertThat(ItineraryChatEditService.guard(snap, move, "2일차 기요미즈데라를 우에노 공원 다음에").afterRef()).isEqualTo("D2-3");
+        // 12-05: "니조성 빼고 그 자리로" → 같은 묶음에서 빠진 니조성 "뒤로" 가 실패했다
+        EditCommand after = new EditCommand("MOVE", "D2-5", "D2-1", 2, null, null, null, null, "", null);
+        assertThat(ItineraryChatEditService.afterDeleted(snap, after, java.util.Set.of("D2-1")).afterRef()).isEqualTo("START");
+        EditCommand after3 = new EditCommand("MOVE", "D2-5", "D2-3", 2, null, null, null, null, "", null);
+        assertThat(ItineraryChatEditService.afterDeleted(snap, after3, java.util.Set.of("D2-3")).afterRef()).isEqualTo("D2-2");
+        assertThat(ItineraryChatEditService.afterDeleted(snap, after3, java.util.Set.of()).afterRef()).isEqualTo("D2-3");
+    }
+
+    @Test
     void 종류_말_하나만_같은_곳은_일정의_다른_곳으로_보지_않는다() {
         // 12-05: "7일차 JR 센트럴 타워즈에서 쇼핑할래" → 5일차 "미라이 타워"를 옮기자고 했다
         var snap = ChatEvalSet.snapshot("base");
