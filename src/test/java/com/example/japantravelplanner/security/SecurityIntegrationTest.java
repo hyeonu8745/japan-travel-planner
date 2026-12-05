@@ -61,6 +61,8 @@ class SecurityIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired UserRepository users;
+    /** PC .env 에 COOKIE_SECURE=true 를 넣어 두면 테스트도 그 값을 읽는다 (12-05 PC 실행에서 확인) */
+    @org.springframework.beans.factory.annotation.Value("${app.security.refresh.cookie-secure:false}") boolean cookieSecure;
     @Autowired TripRepository trips;
     @Autowired AttractionRepository attractions;
     @Autowired ItineraryRepository itineraries;
@@ -383,7 +385,7 @@ class SecurityIntegrationTest {
         assertThat(send("POST", "/api/auth/refresh", null, phone.refresh(), null).statusCode()).isEqualTo(200);
     }
 
-    // ===================== 4. 갱신 쿠키 속성 (테스트 환경 = http, Secure 꺼짐) =====================
+    // ===================== 4. 갱신 쿠키 속성 (Secure 는 COOKIE_SECURE 설정대로) =====================
 
     @Test
     @Order(9)
@@ -392,8 +394,9 @@ class SecurityIntegrationTest {
                 "{\"email\":\"" + users.findById(b.userId()).orElseThrow().getEmail() + "\",\"password\":\"" + PASSWORD + "\"}");
         String cookie = setCookie(r).orElseThrow();
         assertThat(cookie).contains("HttpOnly").contains("SameSite=Lax").contains("Path=/api/auth").contains("Max-Age=604800");
-        // 테스트·로컬은 http 라 Secure 가 없다 (배포는 .env COOKIE_SECURE=true → RefreshCookieTest 에서 확인)
-        assertThat(cookie).doesNotContain("Secure");
+        // Secure 는 설정(COOKIE_SECURE) 그대로 — 켜 두었으면 붙고, 끄면 없다
+        if (cookieSecure) assertThat(cookie).contains("Secure");
+        else assertThat(cookie).doesNotContain("Secure");
         assertThat(r.body()).doesNotContain("refresh");   // 갱신 토큰은 본문에 싣지 않는다 (쿠키로만)
     }
 }
