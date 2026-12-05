@@ -37,4 +37,20 @@ class SpaServingTest {
         assertThat(api.statusCode()).isEqualTo(401);
         assertThat(api.body()).contains("인증이 필요합니다");
     }
+
+    @Test
+    void 화면은_매번_확인하고_해시_붙은_JS_CSS만_오래_캐시한다() throws Exception {
+        // 12-05 배포 점검: 새 배포를 바로 받도록 index.html 은 no-cache, 파일 이름에 해시가 붙은 JS·CSS 만 1년
+        assertThat(get("/").headers().firstValue("Cache-Control")).hasValue("no-cache");
+        assertThat(get("/trips/3/planner").headers().firstValue("Cache-Control")).hasValue("no-cache");
+        HttpResponse<String> js = get("/assets/app-Ab12Cd34.js");
+        assertThat(js.statusCode()).isEqualTo(200);
+        assertThat(js.headers().firstValue("Cache-Control").orElse("")).contains("max-age=31536000").contains("immutable");
+        assertThat(get("/assets/food-v2/test.webp").headers().firstValue("Cache-Control").orElse("")).contains("max-age=3600")
+                .doesNotContain("immutable");
+        HttpResponse<String> missing = get("/assets/none-Zz99Yy88.js");
+        assertThat(missing.statusCode()).isEqualTo(404);
+        assertThat(missing.headers().firstValue("Cache-Control").orElse("")).doesNotContain("immutable");
+        assertThat(get("/assets/food-v2/none.webp").statusCode()).isEqualTo(404);
+    }
 }
