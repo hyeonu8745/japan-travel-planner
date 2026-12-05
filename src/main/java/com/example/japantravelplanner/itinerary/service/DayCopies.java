@@ -56,6 +56,7 @@ public final class DayCopies {
         copy.rename(day.getTitle());   // 사용자가 정한 제목은 고쳐도 그대로 (11-30)
         copy.chooseTransfer(true, day.getGoTransitChoice());   // 당일치기 숙소 ↔ 역 경로도 (12-02)
         copy.chooseTransfer(false, day.getBackTransitChoice());
+        copy.keepLuggageAt(day.getLuggageName(), day.getLuggageLat(), day.getLuggageLng(), day.getLuggageAirportMinutes());   // 12-05
         return copy;
     }
 

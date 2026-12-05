@@ -12,9 +12,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ChatEvalSetTest {
 
     @Test
-    void 문장_167개와_모든_상황의_고정_일정을_읽는다() throws Exception {
+    void 문장_179개와_모든_상황의_고정_일정을_읽는다() throws Exception {
         List<ChatEvalSet.Case> cases = ChatEvalSet.load();
-        assertThat(cases).hasSize(167);
+        assertThat(cases).hasSize(179);   // 12-05 그날 다시 짜기 12개
         Set<String> contexts = cases.stream().map(ChatEvalSet.Case::context).collect(Collectors.toSet());
         for (String context : contexts) {
             var snap = ChatEvalSet.snapshot(context);

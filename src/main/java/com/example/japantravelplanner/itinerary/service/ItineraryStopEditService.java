@@ -471,6 +471,140 @@ public class ItineraryStopEditService {
         });
     }
 
+    /** 출발 시각으로 받을 수 있는 가장 이른 시각 */
+    static final java.time.LocalTime EARLIEST_START = java.time.LocalTime.of(6, 0);
+
+    /**
+     * 그날 출발 시각 바꾸기 (12-05, 채팅 "그날 다시 짜기") → 그날 시각 다시 계산, 새 버전. 항목은 그대로.
+     * 첫날은 도착 시각에 맞춘 시간보다 앞당길 수 없다. 직접 짜기 여행은 그날 장소로 시간대를 정하므로 받지 않는다
+     */
+    public ItineraryResponseDto setDayStart(Long userId, Long tripId, int dayNumber, java.time.LocalTime start, Integer version) {
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            if (trip.isManual()) throw new BadRequestException("직접 짜는 여행은 출발 시각을 따로 정하지 않아요. 첫 장소를 넣으면 그에 맞춰 계산해요.");
+            Itinerary latest = versions.latest(tripId);
+            ItineraryVersions.checkVersion(latest, version);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            if (day.getWindowStart() == null || day.getWindowEnd() == null) {
+                throw new BadRequestException("이 날은 일정을 넣을 수 없는 날이에요.");
+            }
+            if (start.isBefore(EARLIEST_START) || !start.isBefore(day.getWindowEnd().minusHours(1))) {
+                throw new BadRequestException("출발 시각은 6시부터 그날 끝나기 1시간 전까지로 정해 주세요.");
+            }
+            if (dayNumber == 1 && start.isBefore(day.getWindowStart())) {
+                throw new BadRequestException("첫날은 도착 시각에 맞춘 " + day.getWindowStart() + "보다 일찍 시작할 수 없어요.");
+            }
+            Context ctx = context(trip, latest, day);
+            List<Slot> slots = day.getStops().stream().map(Slot::of).toList();
+            Map<ItineraryDay, DayEdit> edits = new java.util.LinkedHashMap<>();
+            edits.put(day, new DayEdit(ctx, slots, w -> true, null, List.of(), start, null, null));
+            return saveEditedDays(ctx, edits, "DAY" + dayNumber + " 출발 시각: " + start);
+        });
+    }
+
+    /** 짐 맡긴 곳 (12-05) */
+    private record Luggage(String name, double lat, double lng, Integer airportMinutes) {
+    }
+
+    /**
+     * 짐을 숙소가 아닌 곳에 맡기기 (12-05, "산노미야역 코인로커에 짐 맡기고 거기서 공항으로"). 마지막 날 + 비행기 출발 정보가 있으면
+     * 그곳 → 공항 이동을 계산해서 관광을 끝낼 시각을 다시 정하고 공항 단계 문구를 바꾼다. 다른 날은 그날 안내 한 줄만
+     */
+    public ItineraryResponseDto setLuggage(Long userId, Long tripId, int dayNumber, String name, double lat, double lng,
+                                           Integer version) {
+        String n = name == null ? "" : name.strip();
+        if (n.isEmpty()) throw new BadRequestException("짐 맡길 곳을 알려주세요.");
+        String label = n.length() > 60 ? n.substring(0, 60) : n;
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryVersions.checkVersion(latest, version);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            Context ctx = context(trip, latest, day);
+            List<Slot> slots = day.getStops().stream().map(Slot::of).toList();
+            int lastDay = latest.getDays().stream().mapToInt(ItineraryDay::getDayNumber).max().orElse(dayNumber);
+            var airport = trip.departureAirportInfo();
+            Map<ItineraryDay, DayEdit> edits = new java.util.LinkedHashMap<>();
+            if (dayNumber != lastDay || airport.isEmpty() || day.getWindowEnd() == null) {
+                edits.put(day, new DayEdit(ctx, slots, w -> true, null, List.of("짐: " + label + "에 맡기기")));
+                return saveEditedDays(ctx, edits, "DAY" + dayNumber + " 짐: " + label);
+            }
+            TravelPoint from = new TravelPoint(label, lat, lng);
+            TravelPoint to = new TravelPoint(airport.get().label(), airport.get().lat(), airport.get().lng());
+            int minutes = Math.max(10, travelTimeService.buildMatrix(List.of(from, to), ctx.options().mode(),
+                    ctx.options().walkThresholdMinutes()).get(0, 1).minutes());
+            Integer endMinutes = com.example.japantravelplanner.itinerary.planner.AirportPlan.lastDayEndFromLuggage(trip, minutes);
+            java.time.LocalTime end = endMinutes == null || endMinutes <= 0 ? null
+                    : java.time.LocalTime.of(Math.min(23, endMinutes / 60), endMinutes % 60);
+            if (end != null && day.getWindowStart() != null && !end.isAfter(day.getWindowStart())) end = null;
+            edits.put(day, new DayEdit(ctx, slots, w -> true, null, List.of(), null, end,
+                    new Luggage(label, lat, lng, minutes)));
+            return saveEditedDays(ctx, edits, "DAY" + dayNumber + " 짐: " + label + " (공항까지 " + minutes + "분)");
+        });
+    }
+
+    /**
+     * 그날이 끝 시각을 넘기면 뒤쪽 관광지부터 뺀다 (12-05, 채팅 "그날 다시 짜기"로 넣은 곳이 시간을 넘길 때).
+     * keepAttractionIds(사용자가 말한 곳)는 빼지 않는다. 넘기지 않으면 바꾸지 않는다 (예외: 400 "이미 시간 안에 들어와요")
+     */
+    public ItineraryResponseDto trimOverflow(Long userId, Long tripId, int dayNumber, java.util.Set<Long> keepAttractionIds,
+                                             Integer version) {
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryVersions.checkVersion(latest, version);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            Context ctx = context(trip, latest, day);
+            List<Slot> slots = new ArrayList<>(day.getStops().stream().map(Slot::of).toList());
+            List<String> removed = new ArrayList<>();
+            while (overflows(retime(ctx, slots))) {
+                int drop = -1;
+                for (int i = slots.size() - 1; i >= 0; i--) {
+                    Slot sl = slots.get(i);
+                    if (sl.type() == StopType.ATTRACTION && (sl.attraction() == null || !keepAttractionIds.contains(sl.attraction().getId()))) {
+                        drop = i;
+                        break;
+                    }
+                }
+                if (drop < 0) break;
+                removed.add(slots.remove(drop).name());
+            }
+            if (removed.isEmpty()) throw new BadRequestException("이미 시간 안에 들어와요.");
+            return saveEdited(ctx, slots, "DAY" + dayNumber + " 시간이 모자라 뺌: " + String.join(", ", removed), w -> true, null);
+        });
+    }
+
+    private static boolean overflows(Retimed retimed) {
+        return retimed.warnings().stream().anyMatch(w -> w.startsWith("일정이 ") && w.contains("넘겨 끝나요"));
+    }
+
+    static final int NOTE_MAX = 100;
+
+    /** 그날 안내 한 줄 더하기 (12-05: "산노미야역 코인로커에 짐 맡기기" 같은 사용자 계획). 항목·시각은 그대로, 새 버전 */
+    public ItineraryResponseDto addNote(Long userId, Long tripId, int dayNumber, String note, Integer version) {
+        String n = note == null ? "" : note.strip();
+        if (n.isEmpty()) throw new BadRequestException("안내 내용이 비어 있어요.");
+        String text = n.length() > NOTE_MAX ? n.substring(0, NOTE_MAX) : n;
+        return versions.locked(tripId, () -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryVersions.checkVersion(latest, version);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            List<Slot> slots = day.getStops().stream().map(Slot::of).toList();
+            return saveEdited(context(trip, latest, day), slots, "DAY" + dayNumber + " 안내: " + text, w -> true, null,
+                    List.of(text));
+        });
+    }
+
+    /** 그날 출발 지점 (숙소, 당일치기 날은 그 도시 역). 채팅에서 "근처" 기준을 정할 때 (12-05) */
+    public TravelPoint dayStartPoint(Long userId, Long tripId, int dayNumber) {
+        return versions.read(() -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            return context(trip, latest, ItineraryVersions.dayOf(latest, dayNumber)).hotel();
+        });
+    }
+
     static final int TITLE_MAX = 30;
 
     /** 날 제목 바꾸기 (11-30). 비우면 지역 이름으로 되돌린다. 항목·시각은 그대로, 새 버전 */
@@ -795,7 +929,10 @@ public class ItineraryStopEditService {
 
     /** 바뀐 날 하나 (옮기기는 두 날) */
     private record DayEdit(Context ctx, List<Slot> slots, Predicate<String> keepWarning, String addedName,
-                           List<String> extraWarnings) {
+                           List<String> extraWarnings, java.time.LocalTime start, java.time.LocalTime end, Luggage luggage) {
+        DayEdit(Context ctx, List<Slot> slots, Predicate<String> keepWarning, String addedName, List<String> extraWarnings) {
+            this(ctx, slots, keepWarning, addedName, extraWarnings, null, null, null);
+        }
     }
 
     /** 바뀐 날들을 각각 slots 순서대로 다시 계산하고, 나머지 날은 그대로 복사해서 새 버전으로 저장한다 */
@@ -815,20 +952,36 @@ public class ItineraryStopEditService {
             }
             // 직접 짜기: 그날 장소로 지역·당일치기·시간대를 다시 정한다 (11-29)
             ManualDays.Frame frame = base.trip().isManual() ? manualFrame(edit.ctx(), edit.slots()) : null;
-            Retimed retimed = frame == null ? retime(edit.ctx(), edit.slots())
-                    : dayScheduler.retime(items(edit.slots()), frame.window().start(), frame.window().end(),
-                    frame.start(), edit.ctx().options());
+            Retimed retimed = frame != null
+                    ? dayScheduler.retime(items(edit.slots()), frame.window().start(), frame.window().end(),
+                    frame.start(), edit.ctx().options())
+                    : edit.start() != null || edit.end() != null   // 출발·끝 시각을 바꾼 날 (12-05)
+                    ? dayScheduler.retime(items(edit.slots()), edit.start() != null ? edit.start() : d.getWindowStart(),
+                    edit.end() != null ? edit.end() : d.getWindowEnd(), edit.ctx().hotel(), edit.ctx().options())
+                    : retime(edit.ctx(), edit.slots());
             List<String> warnings = d.getWarnings().stream()
                     .filter(w -> !DayCopies.isTimeWarning(w) && edit.keepWarning().test(w))
                     .filter(w -> frame == null || !ManualDays.isManualNote(w))
                     .collect(Collectors.toCollection(ArrayList::new));
             if (frame != null) warnings.addAll(0, frame.notes());
+            // 테마파크를 뺐으면 "이날은 이곳만" 안내도 뺀다 (12-05)
+            if (edit.slots().stream().noneMatch(sl -> sl.attraction() != null
+                    && com.example.japantravelplanner.itinerary.candidate.FullDayParks.isFullDay(sl.attraction()))) {
+                warnings.remove(com.example.japantravelplanner.itinerary.candidate.FullDayParks.NOTE);
+            }
             warnings.addAll(retimed.warnings());
             edit.extraWarnings().stream().filter(w -> !warnings.contains(w)).forEach(warnings::add);
             List<DroppedPlace> dropped = d.getDropped().stream()
                     .filter(x -> edit.addedName() == null || !Objects.equals(x.getName(), edit.addedName()))
                     .collect(Collectors.toCollection(ArrayList::new));
             ItineraryDay edited = editedDay(d, edit.slots(), retimed, warnings, dropped, repeated, frame);
+            if (frame == null) {
+                edited.changeWindowStart(edit.start());
+                edited.changeWindowEnd(edit.end());
+            }
+            if (edit.luggage() != null) {
+                edited.keepLuggageAt(edit.luggage().name(), edit.luggage().lat(), edit.luggage().lng(), edit.luggage().airportMinutes());
+            }
             next.addDay(edited);
         }
 
@@ -847,6 +1000,7 @@ public class ItineraryStopEditService {
             copy.rename(day.getTitle());
             copy.chooseTransfer(true, day.getGoTransitChoice());
             copy.chooseTransfer(false, day.getBackTransitChoice());
+            copy.keepLuggageAt(day.getLuggageName(), day.getLuggageLat(), day.getLuggageLng(), day.getLuggageAirportMinutes());
         }
         for (int i = 0; i < slots.size(); i++) {
             Slot slot = slots.get(i);

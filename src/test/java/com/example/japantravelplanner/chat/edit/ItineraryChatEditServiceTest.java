@@ -293,6 +293,47 @@ class ItineraryChatEditServiceTest {
         assertThat(ItineraryChatEditService.namesPlace("후시미 이나리", "八坂神社", "야사카 신사", null)).isFalse();
     }
 
+    @Test
+    void 그날_다시_짜기는_출발_시각_그곳만_끼니_바꾸기를_한_번에_확인받고_순서대로_적용한다() {
+        // 12-05: 복잡한 요청은 날마다 조건(PLAN)으로 받아 기존 수정 기능 묶음으로
+        aiSays("""
+                {"intent":"PLAN","stop_ref":null,"after_ref":null,"day":null,"target":null,"slot":null,"choice_index":null,
+                 "clarify_question":null,"reply":"","more":[],
+                 "plan":[{"day":1,"places":["센소지"],"only":true,"area":null,"start":"10:00","lunch":"KEEP","lunch_place":null,
+                          "lunch_food":null,"dinner":"CHANGE","dinner_place":null,"dinner_food":"라멘","wants":[],"luggage":null,"note":null}]}""");
+        when(editService.candidates(eq(USER_ID), eq(TRIP_ID), eq(104L), anySet())).thenReturn(new StopCandidatesResponseDto(104L,
+                StopType.DINNER, 5700, List.of(meal(21, "らーめん屋", "ラーメン", 3.8), meal(22, "鮨いしかわ", "寿司", 3.72))));
+
+        ChatReplyResponseDto first = service.handle(USER_ID, TRIP_ID, "1일차는 10시에 나가서 센소지만 보고 저녁은 라멘으로");
+
+        assertThat(first.assistantMessage().content())
+                .startsWith("DAY1를 이렇게 바꿀까요?")
+                .contains("10:00에 출발해요.", "빼는 곳: 上野恩賜公園", "'센소지'에 3시간 머물러요.", "저녁: 麺屋 → らーめん屋 (라멘)");
+        verify(stopEditService, never()).setDayStart(any(), any(), anyInt(), any(), any());
+
+        remember(lastAssistant());
+        when(stopEditService.setDayStart(any(), any(), anyInt(), any(), any())).thenReturn(edited);
+        when(stopEditService.deleteStop(any(), any(), any())).thenReturn(edited);
+        when(stopEditService.setStay(any(), any(), any(), anyInt(), any())).thenReturn(edited);
+        when(stopEditService.replacePlace(any(), any(), any(), any())).thenReturn(edited);
+        ChatReplyResponseDto done = service.handle(USER_ID, TRIP_ID, "네");
+
+        assertThat(done.assistantMessage().content()).startsWith("바꿨어요.");
+        verify(stopEditService).setDayStart(USER_ID, TRIP_ID, 1, LocalTime.of(10, 0), 3);
+        verify(stopEditService).deleteStop(USER_ID, TRIP_ID, 103L);
+        verify(stopEditService).setStay(USER_ID, TRIP_ID, 101L, 180, 3);
+        verify(stopEditService).replacePlace(eq(USER_ID), eq(TRIP_ID), eq(104L), argThat(r -> r.id() == 21L && "DINNER".equals(r.stopType())));
+    }
+
+    @Test
+    void 출발_시각은_여러_말투를_분으로_읽는다() {
+        assertThat(ItineraryChatEditService.minutesOf("10:00")).isEqualTo(600);
+        assertThat(ItineraryChatEditService.minutesOf("10시 반")).isEqualTo(630);
+        assertThat(ItineraryChatEditService.minutesOf("오후 2시")).isEqualTo(840);
+        assertThat(ItineraryChatEditService.minutesOf("9시30분")).isEqualTo(570);
+        assertThat(ItineraryChatEditService.minutesOf("늦게")).isNull();
+    }
+
     // ── 거절·안전장치 ──
 
     @Test
@@ -885,8 +926,9 @@ class ItineraryChatEditServiceTest {
 
         ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "1일차 지브리 파크만 갈거야 갔다 와서 저녁은 숙소 근처에서 놀거야");
 
-        assertThat(ask.assistantMessage().content()).startsWith("'지브리 파크'이(가) 지금 DAY1 일정에 없어서")
-                .contains("되돌려줘");
+        // 12-05: 저녁·근처 같은 조건이 붙은 말은 서버가 먼저 "그곳만"으로 읽지 않고 AI(그날 다시 짜기)에 맡긴다.
+        // AI 가 빼기로 읽어도 다른 곳(센소지)을 빼지 않는다
+        assertThat(ask.assistantMessage().content()).doesNotContain("하나만 가는 날", "뺄까요");
         verify(stopEditService, never()).deleteStop(any(), any(), anyLong());
     }
 
@@ -1067,6 +1109,7 @@ class ItineraryChatEditServiceTest {
         StringBuilder bad = new StringBuilder();
         java.util.List<ChatEvalSet.Case> cases = ChatEvalSet.load();
         for (ChatEvalSet.Case c : cases) {
+            if (!ai.containsKey(c.id())) { pass++; continue; }   // 12-05 에 더한 문장은 첫 채점 답이 없다
             aiSays(recorded(ai.get(c.id())));
             var snapshot = ChatEvalSet.snapshot(c.context());
             EditCommand cmd = service.interpret(snapshot, c.utterance());

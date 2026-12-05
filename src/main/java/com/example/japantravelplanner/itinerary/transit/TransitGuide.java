@@ -617,6 +617,36 @@ public class TransitGuide {
     }
 
     /** 노선 데이터가 있는지 (DB 표가 비었거나 못 읽었으면 false) */
+    /**
+     * 이름으로 역 찾기 (12-05, 채팅 "나고야역 근처에서 저녁"). 일본어·한국어·영어 이름, 끝의 "역·駅·Station"과 띄어쓰기는 무시.
+     * 같은 이름이 여럿이면 near 에서 maxMeters 안의 가장 가까운 곳
+     */
+    public Optional<com.example.japantravelplanner.itinerary.travel.TravelPoint> station(String name, double nearLat, double nearLng, double maxMeters) {
+        String q = stationKey(name);
+        if (q.length() < 2) return Optional.empty();
+        TravelGraphHolder best = null;
+        TransitGraph g = graph();
+        for (int i = 0; i < g.stationCount(); i++) {
+            TransitGraph.Station st = g.station(i);
+            if (!q.equals(stationKey(st.name())) && !q.equals(stationKey(st.nameKo())) && !q.equals(stationKey(st.nameEn()))) continue;
+            double d = com.example.japantravelplanner.global.util.GeoUtils.distanceMeters(nearLat, nearLng, st.lat(), st.lng());
+            if (d > maxMeters) continue;
+            if (best == null || d < best.meters()) best = new TravelGraphHolder(st, d);
+        }
+        return best == null ? Optional.empty() : Optional.of(new com.example.japantravelplanner.itinerary.travel.TravelPoint(best.station().name(), best.station().lat(), best.station().lng()));
+    }
+
+    private record TravelGraphHolder(TransitGraph.Station station, double meters) {
+    }
+
+    /** 역 이름 비교용: 소문자, 띄어쓰기·가운뎃점 빼고, 끝의 역·駅·station 떼기 */
+    static String stationKey(String name) {
+        if (name == null) return "";
+        String s = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC).toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[\\s・·()（）]", "");
+        return s.replaceAll("(역|駅|えき|station|sta\\.?)$", "");
+    }
+
     public boolean loaded() {
         return graph().stationCount() > 0;
     }

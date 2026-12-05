@@ -22,6 +22,9 @@ public class TravelProperties {
     private double transitMetersPerMinute = 333;
     private double transitDetour = 1.3;
     private int transitOverheadMinutes = 8;
+    /** 이 거리(우회 포함)를 넘는 부분은 더 빠른 속도로 (도시 사이 쾌속 열차, 12-05) */
+    private double transitLongMeters = 10_000;
+    private double transitLongMetersPerMinute = 800;
     private double driveMetersPerMinute = 416;
     private int driveOverheadMinutes = 5;
 }

@@ -16,10 +16,11 @@ final class EditPrompt {
     }
 
     static final List<String> INTENTS = List.of(
-            "REPLACE", "DELETE", "MOVE", "ADD", "ONLY", "STAY", "OPTIMIZE", "UNDO", "CONFIRM", "CANCEL", "CHOOSE", "OTHER");
+            "REPLACE", "DELETE", "MOVE", "ADD", "ONLY", "PLAN", "STAY", "OPTIMIZE", "UNDO", "CONFIRM", "CANCEL", "CHOOSE", "OTHER");
 
     static final List<String> SLOTS = List.of("ATTRACTION", "LUNCH", "DINNER", "CAFE");
     static final List<String> STEP_INTENTS = List.of("REPLACE", "DELETE", "MOVE", "ADD");
+    static final List<String> MEAL_MODES = List.of("KEEP", "SKIP", "CHANGE");
 
     static final String INSTRUCTIONS = """
             너는 일본 여행 일정 서비스 TabiMate의 '일정 수정' 담당 AI다.
@@ -46,15 +47,28 @@ final class EditPrompt {
               stop_ref = 남길 항목. 그곳을 빼라는 말이 아니다. DELETE 로 바꾸지 않는다.
               사용자가 장소 이름 바로 뒤에 "만"을 붙여 그곳만 가겠다고 한 때만 쓴다. "카페 하나만", "하루를 비워줘",
               "늦게 출발", "당일치기로 바꿔줘", "예약은 건드리지 마"는 ONLY 가 아니다.
+            - PLAN: 하루(또는 여러 날)를 조건에 맞춰 다시 짜 달라는 말. 장소 하나만 바꾸는 말이 아니라 그날의 계획을 말할 때 쓴다.
+              예: "3일차에는 지브리 파크 가서 놀고 저녁은 나고야역 근처에서 먹을래", "7일차는 10시에 체크아웃하고 산노미야에 짐 맡기고
+              점심 먹고 쇼핑하다가 공항 갈래", "2일차는 늦잠 자고 11시에 나가서 난바 근처에서만 놀래, 4일차 저녁은 숙소 근처 라멘".
+              plan 에 날마다 하나씩, 사용자가 말한 것만 채운다 (말하지 않은 칸은 null, 목록은 빈 배열):
+                day = 날짜 번호, places = 꼭 갈 관광지 이름(말한 그대로), only = 그날은 places 만 간다고 했으면 true,
+                area = 그날 머물 동네·역 이름 ("산노미야", "난바"), start = 출발 시각 "10:00" (체크아웃·출발·나가는 시각),
+                lunch / dinner = KEEP(말 안 함) · SKIP(안 먹음, 안에서 해결) · CHANGE(바꿈), lunch_place / dinner_place = 그 끼니를 먹을 곳 근처
+                ("나고야역", "숙소 근처"면 "숙소"), lunch_food / dinner_food = 원하는 음식, wants = 하고 싶은 것("쇼핑", "카페"),
+                luggage = 짐을 숙소가 아닌 곳에 맡긴다고 했으면 그곳 이름("산노미야역"), 마지막 날이면 서버가 거기서 공항으로 가게 한다,
+                note = 그 밖에 일정에 남길 계획 한 줄(사용자가 말한 것만).
+              테마파크처럼 하루를 다 쓰는 곳의 점심은 서버가 알아서 뺀다 (사용자가 점심을 따로 말하지 않았으면 lunch = KEEP).
+              PLAN 일 때 stop_ref·target·more 는 비운다. PLAN 이 아니면 plan 은 빈 배열.
             - CONFIRM: [대기 중인 변경]에 대해 "네", "좋아요", "그렇게 해줘", "거기에 넣어줘", "그걸로 바꿔줘"처럼 동의.
               [대기 중인 변경]이 있고 사용자가 새로운 장소·날짜·음식을 말하지 않고 그 변경을 하라고만 하면 REPLACE·ADD를 다시 만들지 말고 CONFIRM으로 한다.
             - CANCEL: [대기 중인 변경]을 하지 말라는 말, 또는 "됐어요", "그대로 둘게요".
             - CHOOSE: [대기 중인 변경]의 선택지 중 하나를 고름. choice_index = 1부터 시작하는 번호.
             - OTHER: 일정 수정이 아닌 말, 질문, 또는 할 수 없는 요청. 할 수 없는 것: 여행 날짜·인원·숙소·비행기 시각·예산 바꾸기,
-              여행 자체 삭제, 두 날 일정 통째로 맞바꾸기, 당일치기 도시 바꾸기, 하루 시작·끝 시각, 특정 시각에 도착하게 하기,
+              여행 자체 삭제, 두 날 일정 통째로 맞바꾸기, 당일치기 도시 바꾸기, 하루 끝 시각, 특정 시각에 도착하게 하기,
               시간 고정(예약 시각 지키기), 쉬는 시간만 넣기, 택시·이동 수단 바꾸기, 편의점·ATM 같은 시설 넣기,
               앞으로의 추천 규칙(채식 위주·이 집 다시 추천하지 마), 후보만 보기, 비교·이력 질문, 비용 질문.
               이런 말을 다른 명령(MOVE·ONLY·REPLACE·ADD 등)으로 바꾸어 일정을 고치지 않는다.
+              단, 출발 시각은 PLAN 의 start 로 받을 수 있다 ("4일차는 11시에 출발할래").
 
             [규칙]
             - 한 메시지에 여러 변경(REPLACE·DELETE·MOVE·ADD)을 말하면 첫 번째를 기본 칸에, 나머지를 more에 말한 순서대로 넣는다 (최대 4개).
@@ -106,6 +120,28 @@ final class EditPrompt {
         stepSchema.put("required", new ArrayList<>(step.keySet()));
         stepSchema.put("additionalProperties", false);
         properties.put("more", Map.of("type", "array", "items", stepSchema));
+
+        Map<String, Object> day = new LinkedHashMap<>();
+        day.put("day", Map.of("type", "integer"));
+        day.put("places", Map.of("type", "array", "items", Map.of("type", "string")));
+        day.put("only", Map.of("type", List.of("boolean", "null")));
+        day.put("area", Map.of("type", List.of("string", "null")));
+        day.put("start", Map.of("type", List.of("string", "null")));
+        day.put("lunch", Map.of("type", "string", "enum", MEAL_MODES));
+        day.put("lunch_place", Map.of("type", List.of("string", "null")));
+        day.put("lunch_food", Map.of("type", List.of("string", "null")));
+        day.put("dinner", Map.of("type", "string", "enum", MEAL_MODES));
+        day.put("dinner_place", Map.of("type", List.of("string", "null")));
+        day.put("dinner_food", Map.of("type", List.of("string", "null")));
+        day.put("wants", Map.of("type", "array", "items", Map.of("type", "string")));
+        day.put("luggage", Map.of("type", List.of("string", "null")));
+        day.put("note", Map.of("type", List.of("string", "null")));
+        Map<String, Object> daySchema = new LinkedHashMap<>();
+        daySchema.put("type", "object");
+        daySchema.put("properties", day);
+        daySchema.put("required", new ArrayList<>(day.keySet()));
+        daySchema.put("additionalProperties", false);
+        properties.put("plan", Map.of("type", "array", "items", daySchema));
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");

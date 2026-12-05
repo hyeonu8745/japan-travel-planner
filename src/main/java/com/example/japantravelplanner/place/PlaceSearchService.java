@@ -73,6 +73,23 @@ public class PlaceSearchService {
         return result;
     }
 
+    /**
+     * 이 좌표 meters 안의 관광지를 볼 만한 순서로 (12-05, 채팅 "그날은 산노미야 근처에서"): 꼭 가는 곳 → 인기도 → 가까운 순.
+     * 도시를 가리지 않는다 (숙소 도시 밖 동네도). 민감 장소·폐업은 뺀다
+     */
+    public List<PlaceItem> attractionsNear(double lat, double lng, double meters, int limit) {
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("lat", lat).addValue("lng", lng).addValue("m", meters)
+                .addValue("n", Math.max(1, Math.min(MAX_LIMIT, limit)) * 2);
+        String sql = ATTRACTION_SELECT + " WHERE location IS NOT NULL AND ST_DWithin(location::geography, "
+                + "ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography, :m) AND COALESCE(google_match_status, '') <> 'CLOSED'"
+                + " ORDER BY must_see DESC NULLS LAST, popularity DESC NULLS LAST,"
+                + " ST_Distance(location::geography, ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography) LIMIT :n";
+        return jdbc.query(sql, p, this::attraction).stream()
+                .filter(r -> !SensitivePlaces.isExcluded(r.name()))
+                .limit(limit)
+                .toList();
+    }
+
     /** 이 도시들의 꼭 가는 관광지 (취향 "다녀온 곳 빼기" 목록, 11-29). 도시 순서 → 인기 순 */
     public List<PlaceItem> mustSee(List<City> cities) {
         if (cities == null || cities.isEmpty()) return List.of();

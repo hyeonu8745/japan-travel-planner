@@ -182,6 +182,11 @@ final class ChatEvalSet {
         if (c.target() != null && !c.target().isBlank()) sb.append(" target=").append(c.target());
         if (c.choiceIndex() != null) sb.append(" choice=").append(c.choiceIndex());
         if (c.hasMore()) sb.append(" +").append(c.steps().size() - 1).append("개");
+        if (c.plan() != null && !c.plan().isEmpty()) sb.append(" plan=").append(c.plan().stream()
+                .map(pl -> "D" + pl.day() + (pl.places() == null || pl.places().isEmpty() ? "" : pl.places().toString())
+                        + (pl.start() == null ? "" : "@" + pl.start()) + (pl.area() == null ? "" : "~" + pl.area())
+                        + (pl.luggage() == null ? "" : " 짐:" + pl.luggage()))
+                .collect(java.util.stream.Collectors.joining(",")));
         if (c.clarifyQuestion() != null && !c.clarifyQuestion().isBlank()) sb.append(" 되물음=\"").append(c.clarifyQuestion().strip()).append('"');
         else if (c.reply() != null && !c.reply().isBlank()) sb.append(" 답=\"").append(c.reply().strip()).append('"');
         return sb.toString().replace('\n', ' ');
@@ -219,7 +224,9 @@ final class ChatEvalSet {
             switch (key) {
                 case "day" -> {
                     boolean ok = String.valueOf(cmd.day()).equals(value) || (ref != null && ref.startsWith("D" + value + "-")
-                            && !"MOVE".equals(intent));
+                            && !"MOVE".equals(intent))
+                            || ("PLAN".equals(intent) && cmd.plan() != null   // 그날 다시 짜기 (12-05): 날마다 조건 중 하나
+                            && cmd.plan().stream().anyMatch(pl -> pl != null && String.valueOf(pl.day()).equals(value)));
                     if (!ok) return "날 다름 (기대 " + value + ")";
                 }
                 case "ref" -> {

@@ -106,7 +106,11 @@ public class TravelTimeService {
     /** 대중교통 구간 (직선 × 우회 비율 ÷ 속도 + 타고 내리는 시간) */
     private TravelLeg transitLeg(double straight) {
         double distance = straight * props.getTransitDetour();
-        int minutes = (int) Math.ceil(distance / props.getTransitMetersPerMinute()) + props.getTransitOverheadMinutes();
+        // 먼 구간(도시 사이)은 쾌속 열차라 더 빠르다 (12-05: 난바 → 산노미야 36km 가 118분으로 나오던 것)
+        double near = Math.min(distance, props.getTransitLongMeters());
+        double far = Math.max(0, distance - props.getTransitLongMeters());
+        int minutes = (int) Math.ceil(near / props.getTransitMetersPerMinute() + far / props.getTransitLongMetersPerMinute())
+                + props.getTransitOverheadMinutes();
         return new TravelLeg(minutes, (int) distance, LegMode.TRANSIT, false);
     }
 

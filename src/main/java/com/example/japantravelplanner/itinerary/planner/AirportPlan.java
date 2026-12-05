@@ -75,6 +75,42 @@ public final class AirportPlan {
      * @param windowStart 그날 관광 시작 시각 (일정을 넣을 수 없는 날이면 null)
      */
     public static List<Step> departureSteps(Trip trip, LocalTime windowStart) {
+        return departureSteps(trip, windowStart, null, null);
+    }
+
+    /** 짐 맡긴 곳에서 공항까지 걸리는 분으로 마지막 날 관광을 끝낼 시각 (12-05). 비행기 출발 정보가 없으면 null */
+    public static Integer lastDayEndFromLuggage(Trip trip, int airportMinutes) {
+        return trip.departureAirportInfo()
+                .map(a -> minutes(trip.getDepartureFlightTime()) - a.beforeDepartureMinutes() - airportMinutes
+                        - LUGGAGE_PICKUP - LAST_STOP_TO_LUGGAGE)
+                .orElse(null);
+    }
+
+    /** 마지막 장소 → 짐 맡긴 곳 (같은 동네에서 논다고 보고 짧게) */
+    static final int LAST_STOP_TO_LUGGAGE = 15;
+
+    /**
+     * 마지막 날 단계. luggageName 이 있으면 짐을 그곳(역 코인로커 등)에 맡기고 거기서 공항으로 바로 간다 (12-05):
+     * 체크아웃 → (그곳에 짐 맡기기) … 그곳에서 짐 찾기 → 그곳 → 공항 → 출발. 단계 종류는 그대로 쓰고 문구만 바꾼다
+     */
+    public static List<Step> departureSteps(Trip trip, LocalTime windowStart, String luggageName, Integer luggageAirportMinutes) {
+        if (luggageName == null || luggageAirportMinutes == null) return hotelDepartureSteps(trip, windowStart);
+        List<Step> steps = new ArrayList<>();
+        trip.departureAirportInfo().ifPresent(a -> {
+            int leave = minutes(trip.getDepartureFlightTime()) - a.beforeDepartureMinutes() - luggageAirportMinutes;
+            int pickup = leave - LUGGAGE_PICKUP;
+            int checkout = windowStart == null ? pickup - CHECKOUT : minutes(windowStart) - CHECKOUT;
+            steps.add(new Step(time(checkout), "CHECKOUT", "숙소 체크아웃 · 짐은 " + luggageName + "에 맡기기", "BEFORE"));
+            steps.add(new Step(time(pickup), "HOTEL_PICKUP", luggageName + "에서 짐 찾기", "AFTER"));
+            steps.add(new Step(time(leave), "HOTEL_TO_AIRPORT",
+                    luggageName + " → " + a.label() + " (대중교통 약 " + luggageAirportMinutes + "분)", "AFTER"));
+            steps.add(new Step(trip.getDepartureFlightTime(), "FLIGHT_DEPARTURE",
+                    "비행기 출발 (공항에는 " + hours(a.beforeDepartureMinutes()) + " 전 도착, 면세품 환급 세관 확인 시간 포함)", "AFTER"));
+        });
+        return steps;
+    }
+
+    private static List<Step> hotelDepartureSteps(Trip trip, LocalTime windowStart) {
         List<Step> steps = new ArrayList<>();
         trip.departureAirportInfo().ifPresent(a -> {
             int leave = leaveHotel(trip, a);

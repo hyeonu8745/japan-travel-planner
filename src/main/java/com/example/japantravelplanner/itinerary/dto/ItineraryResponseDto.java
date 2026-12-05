@@ -397,7 +397,9 @@ public record ItineraryResponseDto(
         if (day.getDayNumber() == 1) steps.addAll(AirportPlan.arrivalSteps(trip));
         // 숙소를 옮기는 날 (11-29): 체크아웃 → 이동 → 새 숙소에 짐 맡기기
         steps.addAll(com.example.japantravelplanner.itinerary.planner.StayDays.moveSteps(trip, day.getDate()));
-        if (day.getDayNumber() == lastDay) steps.addAll(AirportPlan.departureSteps(trip, day.getWindowStart()));
+        if (day.getDayNumber() == lastDay) {
+            steps.addAll(AirportPlan.departureSteps(trip, day.getWindowStart(), day.getLuggageName(), day.getLuggageAirportMinutes()));
+        }
         // 당일치기 날: 숙소 → 역 → 그 도시 / 마지막 장소 → 역 → 숙소 (11-22)
         java.time.LocalTime lastDeparture = day.getStops().stream()
                 .max(java.util.Comparator.comparingInt(ItineraryStop::getStopOrder))

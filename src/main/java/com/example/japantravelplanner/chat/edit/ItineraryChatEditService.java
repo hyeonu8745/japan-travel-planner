@@ -29,6 +29,8 @@ import com.example.japantravelplanner.itinerary.service.ItineraryAttractionEditS
 import com.example.japantravelplanner.itinerary.service.ItineraryEditService;
 import com.example.japantravelplanner.itinerary.service.ItineraryStopEditService;
 import com.example.japantravelplanner.trip.entity.Trip;
+import com.example.japantravelplanner.global.util.GeoUtils;
+import com.example.japantravelplanner.itinerary.travel.TravelPoint;
 import com.example.japantravelplanner.trip.repository.TripRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -158,6 +160,20 @@ public class ItineraryChatEditService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setPlaceLinkService(com.example.japantravelplanner.place.PlaceLinkService placeLinkService) {
         this.placeLinkService = placeLinkService;
+    }
+
+    // 그날 다시 짜기(12-05): 장소 이름 찾기·역 찾기. 테스트에서 new 로 만들면 없다
+    private com.example.japantravelplanner.place.PlaceSearchService placeSearch;
+    private com.example.japantravelplanner.itinerary.transit.TransitGuide transitGuide;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPlaceSearch(com.example.japantravelplanner.place.PlaceSearchService placeSearch) {
+        this.placeSearch = placeSearch;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTransitGuide(com.example.japantravelplanner.itinerary.transit.TransitGuide transitGuide) {
+        this.transitGuide = transitGuide;
     }
 
     /** 글에 http 주소가 있는지 (구글 지도인지는 확인할 때) */
@@ -340,7 +356,8 @@ public class ItineraryChatEditService {
                     command.afterRef(), command.slot());
         }
         // 한 메시지에 여러 변경 (11-29): 하나씩 정해서 한 번에 확인받는다
-        if (command.hasMore() && !List.of("CONFIRM", "CANCEL", "CHOOSE", "UNDO", "OTHER", "ONLY").contains(intent)) {
+        if ("PLAN".equals(intent)) return proposePlan(userId, tripId, snapshot, command);
+        if (command.hasMore() && !List.of("CONFIRM", "CANCEL", "CHOOSE", "UNDO", "OTHER", "ONLY", "PLAN").contains(intent)) {
             return proposeBatch(userId, tripId, snapshot, command);
         }
         return switch (intent) {
@@ -1062,7 +1079,7 @@ public class ItineraryChatEditService {
      * 그 이름이 그날 일정에 없으면 다른 곳을 빼지 않고 어떻게 할지 안내한다 (11-30: 이미 빠진 곳을 두고 나머지를 다 빼던 것)
      */
     static EditCommand onlyCommand(Snapshot snapshot, String content) {
-        if (content == null || !isOnlyTalk(content)) return null;
+        if (content == null || !isOnlyTalk(content) || isPlanTalk(content)) return null;
         String text = squeeze(content);
         Matcher dm = DAY_IN_TEXT.matcher(content);
         Integer day = dm.find() ? Integer.parseInt(dm.group(1)) : null;
@@ -1136,6 +1153,14 @@ public class ItineraryChatEditService {
 
     /** "120분만 볼게", "두 시간만" 은 머무는 시간 이야기 (11-30 채점: "레고랜드 120분만 볼게" 를 그곳만 가는 날로 읽었다) */
     private static final Pattern DURATION_ONLY = Pattern.compile("(\\d+\\s*(분|시간)|(한|두|세|네|다섯|여섯|반)\\s*시간|반나절)\\s*(만|정도만)");
+
+    /** "그곳만"에 출발 시각·끼니·동네·짐 같은 조건이 더 붙은 말은 AI 가 그날 다시 짜기(PLAN)로 읽게 둔다 (12-05) */
+    private static final Pattern PLAN_TALK = Pattern.compile(
+            "\\d{1,2}\\s*시(?!간)|\\d{1,2}:\\d{2}|(점심|저녁)\\S*\\s*(은|는)?\\s*\\S*\\s*(근처|먹|으로|로|안\\s*먹|빼)|근처에서|짐|체크아웃|출발|늦잠|쇼핑");
+
+    static boolean isPlanTalk(String content) {
+        return content != null && PLAN_TALK.matcher(content).find();
+    }
 
     private static boolean isOnlyTalk(String content) {
         return ONLY_WORDS.matcher(content).find() && !DURATION_ONLY.matcher(content).find()
@@ -1405,6 +1430,379 @@ public class ItineraryChatEditService {
         }
     }
 
+    // ===================== 그날 다시 짜기 (12-05) =====================
+
+    static final String PLAN_START = "PLAN_START";
+    /** 끝 시각을 넘기면 뒤쪽 관광지부터 빼기 (afterKey 칸에 남길 관광지 id 들, 쉼표) */
+    static final String PLAN_TRIM = "PLAN_TRIM";
+    /** 짐 맡길 곳 (afterKey 칸에 장소 이름, 적용할 때 좌표를 찾는다) */
+    static final String PLAN_LUGGAGE = "PLAN_LUGGAGE";
+    /** 그날 안내 한 줄 (afterKey 칸에 안내 글) */
+    static final String PLAN_NOTE = "PLAN_NOTE";
+    /** 끼니를 고른 식당으로 바꾸기 (key = 지금 끼니, optionId = 식당) */
+    static final String PLAN_MEAL = "PLAN_MEAL";
+    static final int MAX_PLAN_DAYS = 7;
+    static final int MAX_PLAN_ITEMS = 30;
+    /** "○○ 근처에서 놀기"로 넣을 관광지 수 (꼭 갈 곳 포함) */
+    static final int AREA_PLACES = 3;
+    /** "○○ 근처"의 반경 */
+    static final double AREA_METERS = 1500;
+    /** 같은 이름 역을 찾을 때 그날 출발 지점에서 이 안의 것만 */
+    static final double STATION_MAX_METERS = 60_000;
+    private static final Pattern TIME = Pattern.compile("(\\d{1,2})\\s*[:시]\\s*(\\d{1,2})?\\s*(분|반)?");
+    private static final Pattern HOTEL_WORDS = Pattern.compile("숙소|호텔|료칸|게스트하우스");
+    private static final Pattern SHOPPING_WORDS = Pattern.compile("쇼핑|아울렛|기념품|백화점|쇼핑몰");
+    private static final Pattern CAFE_WORDS = Pattern.compile("카페|디저트|커피");
+
+    /** 날마다 조건을 일정 변경 목록으로 바꿔서 한 번에 확인받는다 (적용은 여러 변경과 같은 방식) */
+    private Outcome proposePlan(Long userId, Long tripId, Snapshot snapshot, EditCommand command) {
+        List<EditCommand.DayPlan> plans = command.plan() == null ? List.of()
+                : command.plan().stream().filter(java.util.Objects::nonNull).filter(pl -> pl.day() != null)
+                .limit(MAX_PLAN_DAYS).toList();
+        if (plans.isEmpty()) {
+            return Outcome.reply("몇 일차를 어떻게 바꿀지 알려주세요. 예: \"3일차는 지브리 파크에서 놀고 저녁은 나고야역 근처에서\"");
+        }
+        List<PendingEdit.Item> items = new ArrayList<>();
+        StringBuilder sb = new StringBuilder(plans.size() > 1 ? "이렇게 바꿀까요?\n" : "");
+        List<String> problems = new ArrayList<>();
+        for (EditCommand.DayPlan plan : plans) {
+            DayView view = snapshot.day(plan.day());
+            if (view == null) {
+                problems.add("DAY" + plan.day() + "는 일정에 없어요.");
+                continue;
+            }
+            DayPlanResult r = planDay(userId, tripId, snapshot, view, plan);
+            problems.addAll(r.problems());
+            if (r.items().isEmpty()) continue;
+            items.addAll(r.items());
+            sb.append(plans.size() > 1 ? "[DAY" + view.day() + "]\n" : "DAY" + view.day() + "를 이렇게 바꿀까요?\n");
+            r.lines().forEach(l -> sb.append("- ").append(l).append('\n'));
+        }
+        if (items.isEmpty()) {
+            String why = problems.isEmpty() ? "바꿀 내용을 찾지 못했어요." : String.join(" ", problems);
+            return Outcome.reply(why + " 예: \"3일차는 지브리 파크에서 놀고 저녁은 나고야역 근처에서\"");
+        }
+        if (items.size() > MAX_PLAN_ITEMS) {
+            return Outcome.reply("한 번에 바꾸기엔 내용이 너무 많아요. 하루씩 나눠서 말씀해 주세요.");
+        }
+        if (!problems.isEmpty()) sb.append("못 하는 것: ").append(String.join(" ", problems)).append('\n');
+        sb.append("\"네\"라고 하시면 바꾸고 시간도 다시 계산할게요.");
+        PendingEdit pending = new PendingEdit(PendingEdit.BATCH, snapshot.version(), null, null, null, null, List.of(),
+                null, null, null, null, items);
+        log.info("[ChatEdit] 그날 다시 짜기 제안 tripId={} 날 {}개 변경 {}건", tripId, plans.size(), items.size());
+        return Outcome.reply(sb.toString().strip(), pending);
+    }
+
+    record DayPlanResult(List<PendingEdit.Item> items, List<String> lines, List<String> problems) {
+    }
+
+    /** 이름으로 찾은 관광지 (이미 그날에 있으면 ref, 다른 날에 있으면 ref + 다른 날, 새로 넣을 곳이면 id) */
+    private record PlannedPlace(String said, StopRef ref, Long id, String name, String category, PendingEdit.Item link) {
+        String display() {
+            return ref != null ? ref.name() : name;
+        }
+    }
+
+    /** 하루 조건 → 변경 목록. 순서: 출발 시각 → 빼기 → 넣기·옮기기 → 머무는 시간 → 끼니 → 동선 정리 → 안내 */
+    DayPlanResult planDay(Long userId, Long tripId, Snapshot snapshot, DayView view, EditCommand.DayPlan plan) {
+        int d = view.day();
+        List<PendingEdit.Item> start = new ArrayList<>(), removes = new ArrayList<>(), adds = new ArrayList<>(),
+                stays = new ArrayList<>(), meals = new ArrayList<>(), tail = new ArrayList<>();
+        List<String> lines = new ArrayList<>(), problems = new ArrayList<>();
+
+        // 출발 시각
+        Integer startMinutes = minutesOf(plan.start());
+        if (startMinutes != null) {
+            start.add(new PendingEdit.Item(PLAN_START, d, null, null, null, (long) startMinutes, null,
+                    "DAY" + d + " 출발 " + hhmm(startMinutes)));
+            lines.add(hhmm(startMinutes) + "에 출발해요.");
+        } else if (notBlank(plan.start())) {
+            problems.add("출발 시각 '" + plan.start() + "'을(를) 알아듣지 못했어요.");
+        }
+
+        // 짐 맡길 곳 (마지막 날이면 거기서 공항으로)
+        String luggage = blankToNull(plan.luggage());
+        if (luggage != null) {
+            TravelPoint at = areaPoint(userId, tripId, d, luggage);
+            if (at == null) {
+                problems.add("짐 맡길 '" + luggage + "'이(가) 어디인지 찾지 못했어요.");
+            } else {
+                boolean last = snapshot.days().stream().mapToInt(DayView::day).max().orElse(d) == d;
+                start.add(new PendingEdit.Item(PLAN_LUGGAGE, d, null, null, luggage, null, null, "DAY" + d + " 짐: " + luggage));
+                lines.add(last ? "짐은 " + luggage + "에 맡기고, 공항은 거기서 바로 가요."
+                        : "짐은 " + luggage + "에 맡겨요 (안내에 남겨요).");
+            }
+        }
+
+        // 꼭 갈 곳
+        List<PlannedPlace> places = new ArrayList<>();
+        for (String name : plan.places() == null ? List.<String>of() : plan.places()) {
+            if (!notBlank(name)) continue;
+            PlannedPlace found = findPlace(userId, tripId, snapshot, d, name.strip());
+            if (found == null) problems.add("'" + name.strip() + "'은(는) 우리 장소 목록에 없어요. 구글 지도 링크를 보내 주시면 넣을게요.");
+            else places.add(found);
+        }
+        boolean fullDay = places.stream().anyMatch(pl -> FULL_DAY.matcher(pl.display() + " " + nullToEmpty(pl.category())).find());
+        String area = blankToNull(plan.area());
+        boolean shopping = plan.wants() != null && plan.wants().stream().anyMatch(w -> w != null && SHOPPING_WORDS.matcher(w).find());
+        boolean only = Boolean.TRUE.equals(plan.only()) || fullDay;
+        boolean clearDay = only || area != null;   // 그날 관광지를 다시 고른다
+        Set<String> keepKeys = new java.util.HashSet<>();
+        places.forEach(pl -> keepKeys.add(pl.ref() != null ? pl.ref().key() : pl.link() != null ? pl.link().key() : "A:" + pl.id()));
+        String lunchMode = mode(plan.lunch());
+        boolean autoSkipLunch = fullDay && "KEEP".equals(lunchMode);
+
+        List<String> removed = new ArrayList<>();
+        if (clearDay) {
+            for (StopRef st : view.stops()) {
+                if (keepKeys.contains(st.key())) continue;
+                if (st.type() == StopType.ATTRACTION || (st.type() == StopType.CAFE && only)) {
+                    removes.add(deleteItem(st));
+                    removed.add(st.name());
+                }
+            }
+        }
+        // 넣기·옮기기
+        for (PlannedPlace pl : places) {
+            if (pl.ref() != null && pl.ref().day() == d) continue;
+            if (pl.ref() != null) {
+                adds.add(new PendingEdit.Item(PendingEdit.MOVE_DAY, pl.ref().day(), pl.ref().key(), d, null, null, null,
+                        "'" + pl.ref().name() + "' DAY" + pl.ref().day() + " → DAY" + d));
+                lines.add("'" + pl.ref().name() + "'을(를) DAY" + pl.ref().day() + "에서 옮겨 와요.");
+            } else if (pl.link() != null) {
+                adds.add(new PendingEdit.Item(ADD_PLACE, d, pl.link().key(), null, null, pl.link().optionId(), PlaceItem_ATTRACTION,
+                        "DAY" + d + " '" + pl.name() + "' 넣기"));
+                lines.add("'" + pl.name() + "'을(를) 넣어요.");
+            } else {
+                adds.add(new PendingEdit.Item(ADD_PLACE, d, "A:" + pl.id(), null, null, pl.id(), PlaceItem_ATTRACTION,
+                        "DAY" + d + " '" + pl.name() + "' 넣기"));
+                lines.add("'" + pl.name() + "'을(를) 넣어요.");
+            }
+        }
+        if (!removed.isEmpty()) lines.add("빼는 곳: " + String.join(", ", removed));
+        // 하루를 다 쓰는 곳·그곳만 가는 곳은 오래 머물기
+        if (only && places.size() == 1) {
+            PlannedPlace pl = places.get(0);
+            String key = pl.ref() != null ? pl.ref().key() : pl.link() != null ? pl.link().key() : "A:" + pl.id();
+            int stay = fullDay ? FULL_DAY_STAY : ONLY_STAY;
+            stays.add(new PendingEdit.Item(STAY, d, key, null, null, (long) stay, null,
+                    "'" + pl.display() + "' 머무는 시간 " + (stay / 60) + "시간"));
+            lines.add("'" + pl.display() + "'에 " + (stay / 60) + "시간 머물러요.");
+        }
+        // 동네: 그 근처 관광지로 (쇼핑을 원하면 쇼핑 장소 먼저)
+        if (area != null && !only) {
+            TravelPoint point = areaPoint(userId, tripId, d, area);
+            if (point == null) {
+                problems.add("'" + area + "'이(가) 어디인지 찾지 못했어요.");
+            } else {
+                int want = AREA_PLACES - places.size();
+                List<String> picked = new ArrayList<>();
+                if (want > 0 && placeSearch != null) {
+                    Set<String> used = snapshot.refs().values().stream().map(StopRef::key).collect(java.util.stream.Collectors.toSet());
+                    List<com.example.japantravelplanner.place.PlaceItem> list = new ArrayList<>(
+                            placeSearch.attractionsNear(point.lat(), point.lng(), AREA_METERS, 20).stream()
+                                    .filter(x -> !used.contains("A:" + x.id()) && !keepKeys.contains("A:" + x.id()))
+                                    .filter(x -> !FULL_DAY.matcher(x.name() + " " + nullToEmpty(x.nameKo())).find())
+                                    .toList());
+                    if (shopping) list.sort(Comparator.comparing(x -> !"SHOPPING".equals(x.category())));
+                    for (var x : list) {
+                        if (picked.size() >= want) break;
+                        String name = display(x.nameKo(), x.name());
+                        adds.add(new PendingEdit.Item(ADD_PLACE, d, "A:" + x.id(), null, null, x.id(), PlaceItem_ATTRACTION,
+                                "DAY" + d + " '" + name + "' 넣기"));
+                        picked.add(name);
+                    }
+                }
+                lines.add("'" + area + "' 근처에서 다녀요" + (picked.isEmpty() ? "." : ": " + String.join(", ", picked)));
+                if (want > 0 && picked.isEmpty()) problems.add("'" + area + "' 근처에 넣을 관광지를 찾지 못했어요.");
+            }
+        } else if (shopping) {
+            problems.add("쇼핑할 곳은 머물 동네와 같이 말씀해 주시면 그 근처에서 찾을게요.");
+        }
+
+        // 끼니
+        // 테마파크 날을 다른 계획으로 바꾸면 점심이 없다 → 점심도 넣는다 (머물 동네가 있으면 그 근처)
+        boolean noLunch = view.stops().stream().noneMatch(st -> st.type() == StopType.LUNCH);
+        boolean needLunch = "KEEP".equals(lunchMode) && !fullDay && noLunch && clearDay && !adds.isEmpty();
+        // 끼니 장소를 말하지 않았으면 그날 머물 동네 근처에서
+        String lunchMode2 = autoSkipLunch ? "SKIP" : needLunch ? "CHANGE" : lunchMode;
+        String lunchPlace = plan.lunchPlace() == null && area != null && !"KEEP".equals(lunchMode2) ? area : plan.lunchPlace();
+        String lunchLine = mealPlan(userId, tripId, view, StopType.LUNCH, lunchMode2, lunchPlace, plan.lunchFood(), removes, meals, problems);
+        if (autoSkipLunch && view.stops().stream().anyMatch(st -> st.type() == StopType.LUNCH)) {
+            lines.add("점심은 안에서 드시는 걸로 보고 뺐어요.");
+        } else if (lunchLine != null) {
+            lines.add(lunchLine);
+        }
+        String dinnerMode = mode(plan.dinner());
+        String dinnerPlace = plan.dinnerPlace() == null && area != null && !"KEEP".equals(dinnerMode) ? area : plan.dinnerPlace();
+        String dinnerLine = mealPlan(userId, tripId, view, StopType.DINNER, dinnerMode, dinnerPlace, plan.dinnerFood(), removes, meals, problems);
+        if (dinnerLine != null) lines.add(dinnerLine);
+        boolean cafe = plan.wants() != null && plan.wants().stream().anyMatch(w -> w != null && CAFE_WORDS.matcher(w).find());
+        if (cafe && view.stops().stream().noneMatch(st -> st.type() == StopType.CAFE)) {
+            problems.add("카페는 바꾼 뒤 \"" + d + "일차 카페 넣어줘\"라고 말씀해 주세요.");
+        }
+
+        // 관광지를 바꿨으면 동선 정리 (식당·카페 자리는 그대로)
+        if (!adds.isEmpty() && !fullDay) {
+            tail.add(new PendingEdit.Item(OPTIMIZE, d, null, null, null, null, null, "DAY" + d + " 동선 정리"));
+        }
+        if (!adds.isEmpty() && !fullDay) {
+            String keepIds = places.stream().map(pl -> pl.ref() != null ? pl.ref().key() : pl.link() != null ? pl.link().key() : "A:" + pl.id())
+                    .filter(k -> k.startsWith("A:")).map(k -> k.substring(2)).collect(java.util.stream.Collectors.joining(","));
+            tail.add(new PendingEdit.Item(PLAN_TRIM, d, null, null, keepIds, null, null, "DAY" + d + " 시간 맞추기"));
+            lines.add("시간이 모자라면 뒤쪽 관광지부터 뺄게요.");
+        }
+        if (notBlank(plan.note())) {
+            String note = plan.note().strip();
+            tail.add(new PendingEdit.Item(PLAN_NOTE, d, null, null, note, null, null, "DAY" + d + " 안내: " + note));
+            lines.add("안내에 남겨요: " + note);
+        }
+        List<PendingEdit.Item> items = new ArrayList<>();
+        items.addAll(start);
+        items.addAll(removes);
+        items.addAll(adds);
+        items.addAll(stays);
+        items.addAll(meals);
+        items.addAll(tail);
+        return new DayPlanResult(items, lines, problems);
+    }
+
+    private static PendingEdit.Item deleteItem(StopRef st) {
+        return new PendingEdit.Item(PendingEdit.DELETE, st.day(), st.key(), null, null, null, null,
+                "DAY" + st.day() + " '" + st.name() + "' 빼기");
+    }
+
+    private static String mode(String m) {
+        String v = m == null ? "KEEP" : m.strip().toUpperCase(Locale.ROOT);
+        return List.of("SKIP", "CHANGE").contains(v) ? v : "KEEP";
+    }
+
+    private static boolean isShopping(List<String> labels) {
+        return labels != null && labels.stream().anyMatch(l -> l != null && SHOPPING_WORDS.matcher(l + "").find()
+                || "쇼핑".equals(l) || "시장".equals(l));
+    }
+
+    /** 끼니 하나: SKIP = 빼기, CHANGE = (말한 곳 근처 · 말한 음식) 식당으로 바꾸거나 넣기. 안내 한 줄 (바꾸지 않으면 null) */
+    private String mealPlan(Long userId, Long tripId, DayView view, StopType type, String mode, String place, String food,
+                            List<PendingEdit.Item> removes, List<PendingEdit.Item> meals, List<String> problems) {
+        String label = kindLabel(type);
+        StopRef existing = view.stops().stream().filter(st -> st.type() == type).findFirst().orElse(null);
+        if ("SKIP".equals(mode)) {
+            if (existing == null) return null;
+            removes.add(deleteItem(existing));
+            return label + "은 빼요.";
+        }
+        if (!"CHANGE".equals(mode) && !notBlank(place) && !notBlank(food)) return null;
+        String where = blankToNull(place);
+        TravelPoint point = where == null ? null : areaPoint(userId, tripId, view.day(), where);
+        if (where != null && point == null) {
+            problems.add(label + "을 먹을 '" + where + "'이(가) 어디인지 찾지 못했어요.");
+            return null;
+        }
+        Set<String> genres = notBlank(food) ? foodDictionary.findGenres(food, FoodPreferenceType.PREFER) : Set.of();
+        StopCandidatesResponseDto found;
+        if (point != null) {
+            found = editService.suggestionsNear(userId, tripId, view.day(), type, point.lat(), point.lng(), genres);
+        } else if (existing != null) {
+            found = editService.candidates(userId, tripId, existing.stopId(), genres);
+        } else {
+            found = editService.suggestions(userId, tripId, view.day(), type, view.defaultPosition(type));
+        }
+        var best = found == null ? null : found.candidates().stream()
+                .filter(c -> !c.closedOnVisitDay())
+                .filter(c -> existing == null || !existing.key().equals("R:" + c.id()))
+                .filter(c -> genres.isEmpty() || !Collections.disjoint(genresOf(c.genre()), genres)
+                        || matchesPlace(food, c.name(), c.nameKo(), c.genreLabels(), false))
+                .findFirst().orElse(null);
+        if (best == null) {
+            problems.add(label + " 식당을 " + (where != null ? "'" + where + "' 근처에서 " : "") + "찾지 못했어요.");
+            return null;
+        }
+        String name = display(best.nameKo(), best.name());
+        String why = (where != null ? "'" + where + "' 근처 " : "") + (notBlank(food) ? food.strip() + " " : "");
+        if (existing != null) {
+            meals.add(new PendingEdit.Item(PLAN_MEAL, view.day(), existing.key(), null, null, best.id(), type.name(),
+                    "DAY" + view.day() + " " + label + " " + existing.name() + " → " + name));
+            return label + ": " + existing.name() + " → " + name + (why.isBlank() ? "" : " (" + why.strip() + ")");
+        }
+        meals.add(new PendingEdit.Item(PendingEdit.ADD_MEAL, view.day(), null, null, null, best.id(), type.name(),
+                "DAY" + view.day() + " " + label + " " + name + " 넣기"));
+        return label + ": " + name + " 넣기" + (why.isBlank() ? "" : " (" + why.strip() + ")");
+    }
+
+    /** 장소 이름 → 그날 일정에 있는 곳 / 다른 날에 있는 곳 / 기다리는 링크 장소 / 우리 데이터의 관광지 (없으면 null) */
+    private PlannedPlace findPlace(Long userId, Long tripId, Snapshot snapshot, int day, String name) {
+        PendingEdit pending = snapshot.pending();
+        if (isLinkPending(pending) && sameName(name, linkName(pending))) {
+            PendingEdit.Item link = pending.items().get(0);
+            StopRef in = snapshot.refs().values().stream().filter(st -> st.key().equals(link.key())).findFirst().orElse(null);
+            return new PlannedPlace(name, in, null, linkName(pending), null, in == null ? link : null);
+        }
+        StopRef same = snapshot.refs().values().stream()
+                .filter(st -> st.type() == StopType.ATTRACTION && (sameName(name, st.name()) || namesPlace(name, st.name(), st.name(), null)))
+                .min(Comparator.comparingInt(st -> Math.abs(st.day() - day))).orElse(null);
+        if (same != null) return new PlannedPlace(name, same, null, same.name(), same.detail(), null);
+        if (placeSearch == null) return null;
+        String core = PLACE_SUFFIX.matcher(squeeze(name)).replaceFirst("");
+        List<com.example.japantravelplanner.place.PlaceItem> found = readTransaction.execute(st -> {
+            Trip trip = tripRepository.findById(tripId).orElse(null);
+            if (trip == null) return List.<com.example.japantravelplanner.place.PlaceItem>of();
+            List<com.example.japantravelplanner.place.PlaceItem> r = placeSearch.search(trip, name, PlaceItem_ATTRACTION, 3);
+            if (r.isEmpty() && core.length() >= 2 && !core.equals(squeeze(name))) r = placeSearch.search(trip, core, PlaceItem_ATTRACTION, 3);
+            return r;
+        });
+        if (found == null || found.isEmpty()) return null;
+        var p = found.get(0);
+        return new PlannedPlace(name, null, p.id(), display(p.nameKo(), p.name()), p.category(), null);
+    }
+
+    /**
+     * "산노미야", "나고야역", "숙소", "오사카성" → 좌표. 숙소 → 그날 출발 지점, 역 이름 → 역, 그다음 우리 관광지 이름.
+     * 같은 이름이 여러 도시에 있으면 그날 출발 지점에서 가까운 것
+     */
+    private TravelPoint areaPoint(Long userId, Long tripId, int day, String name) {
+        TravelPoint base = stopEditService.dayStartPoint(userId, tripId, day);
+        if (HOTEL_WORDS.matcher(name).find()) return base;
+        String text = name.replaceAll("\\s*(근처|주변|쪽|부근|일대|에서|앞)\\s*$", "").strip();
+        if (transitGuide != null && base != null) {
+            var st = transitGuide.station(text, base.lat(), base.lng(), STATION_MAX_METERS);
+            if (st.isPresent()) return st.get();
+        }
+        if (placeSearch != null) {
+            List<com.example.japantravelplanner.place.PlaceItem> found = readTransaction.execute(stx -> {
+                Trip trip = tripRepository.findById(tripId).orElse(null);
+                return trip == null ? List.<com.example.japantravelplanner.place.PlaceItem>of()
+                        : placeSearch.search(trip, text, PlaceItem_ATTRACTION, 5);
+            });
+            if (found != null && !found.isEmpty()) {
+                var p = base == null ? found.get(0) : found.stream().min(Comparator.comparingDouble(
+                        (com.example.japantravelplanner.place.PlaceItem x) -> GeoUtils.distanceMeters(base.lat(), base.lng(), x.lat(), x.lng()))).get();
+                return new TravelPoint(p.name(), p.lat(), p.lng());
+            }
+        }
+        return null;
+    }
+
+    /** "10:00", "10시", "10시 반", "9시30분" → 분 (0~1439, 못 읽으면 null) */
+    static Integer minutesOf(String text) {
+        if (text == null || text.isBlank()) return null;
+        var m = TIME.matcher(text.strip());
+        if (!m.find()) return null;
+        int h = Integer.parseInt(m.group(1));
+        int min = m.group(2) != null ? Integer.parseInt(m.group(2)) : "반".equals(m.group(3)) ? 30 : 0;
+        if (text.contains("오후") && h < 12) h += 12;
+        if (h > 23 || min > 59) return null;
+        return h * 60 + min;
+    }
+
+    private static String hhmm(int minutes) {
+        return String.format("%d:%02d", minutes / 60, minutes % 60);
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
     // ===================== 여러 변경 한 번에 (11-29) =====================
 
     /** 여러 변경을 하나씩 정해서(바꾸기·넣기는 가장 맞는 곳 하나) 목록으로 보여 주고 한 번에 확인받는다 */
@@ -1579,6 +1977,8 @@ public class ItineraryChatEditService {
                 last = applyItem(userId, tripId, now, item);
                 done.add(item.label());
             } catch (IllegalArgumentException | ConflictException | NotFoundException e) {
+                // 동선 정리는 이미 짧으면, 시간 맞추기는 이미 들어오면 거절된다 — 나머지는 계속 (12-05)
+                if (OPTIMIZE.equals(item.kind()) || PLAN_TRIM.equals(item.kind())) continue;
                 failed = item.label() + ": " + e.getMessage();
                 break;
             }
@@ -1609,6 +2009,20 @@ public class ItineraryChatEditService {
         return switch (item.kind()) {
             case PendingEdit.DELETE -> stopEditService.deleteStop(userId, tripId, stop.stopId());
             case STAY -> stopEditService.setStay(userId, tripId, stop.stopId(), item.optionId().intValue(), now.version());
+            case PLAN_START -> stopEditService.setDayStart(userId, tripId, item.day(),
+                    java.time.LocalTime.ofSecondOfDay(item.optionId() * 60), now.version());
+            case PLAN_NOTE -> stopEditService.addNote(userId, tripId, item.day(), item.afterKey(), now.version());
+            case PLAN_TRIM -> stopEditService.trimOverflow(userId, tripId, item.day(),
+                    item.afterKey() == null || item.afterKey().isBlank() ? Set.of()
+                            : java.util.Arrays.stream(item.afterKey().split(",")).map(Long::valueOf).collect(java.util.stream.Collectors.toSet()),
+                    now.version());
+            case PLAN_LUGGAGE -> {
+                TravelPoint at = areaPoint(userId, tripId, item.day(), item.afterKey());
+                if (at == null) throw new NotFoundException("짐 맡길 곳을 찾지 못했어요.");
+                yield stopEditService.setLuggage(userId, tripId, item.day(), item.afterKey(), at.lat(), at.lng(), now.version());
+            }
+            case PLAN_MEAL -> stopEditService.replacePlace(userId, tripId, stop.stopId(),
+                    placeRequest(item.optionId(), slotOf(item.stopType()), null, now.version()));
             case OPTIMIZE -> stopEditService.optimize(userId, tripId, item.day(), now.version());
             case PendingEdit.REPLACE_MEAL -> editService.replace(userId, tripId, stop.stopId(), item.optionId());
             case PendingEdit.REPLACE_ATTRACTION -> attractionEditService.replace(userId, tripId, stop.stopId(), item.optionId());
@@ -1650,7 +2064,7 @@ public class ItineraryChatEditService {
     }
 
     private static com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto placeRequest(Long id, StopType type,
-                                                                                                int position, int version) {
+                                                                                                Integer position, int version) {
         return new com.example.japantravelplanner.itinerary.dto.PlaceStopRequestDto("OUR_DATA",
                 type == StopType.CAFE ? "CAFE" : "RESTAURANT", id, null, type.name(), position, null, version);
     }

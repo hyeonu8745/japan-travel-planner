@@ -265,6 +265,29 @@ public class ItineraryEditService {
         });
     }
 
+    /**
+     * 그날 점심·저녁·카페를 이 좌표 근처에서 (12-05, 채팅 "저녁은 나고야역 근처에서"). 일정 만들 때와 같은 규칙(예산·취향·알레르기),
+     * genres 가 있으면 그 장르만 더 넓게. 고른 곳은 장소 넣기·바꾸기(OUR_DATA)로 넣는다
+     */
+    public StopCandidatesResponseDto suggestionsNear(Long userId, Long tripId, int dayNumber, StopType type,
+                                                     double lat, double lng, Set<String> genres) {
+        Meal meal = switch (type) {
+            case LUNCH -> Meal.LUNCH;
+            case DINNER -> Meal.DINNER;
+            case CAFE -> Meal.CAFE;
+            default -> throw new BadRequestException("점심·저녁·카페 중에서 골라 주세요.");
+        };
+        return versions.read(() -> {
+            Trip trip = TripAccess.owned(tripRepository, userId, tripId);
+            Itinerary latest = versions.latest(tripId);
+            ItineraryDay day = ItineraryVersions.dayOf(latest, dayNumber);
+            Target target = target(trip, latest, day, null, day.getStops().size());
+            TravelPoint near = new TravelPoint("말한 곳 근처", lat, lng);
+            return toCandidatesResponse(target, search(target, meal, near, null, near, CANDIDATE_LIMIT,
+                    genres == null ? Set.of() : genres));
+        });
+    }
+
     /** 후보 → 응답 (이동, 예산 초과 여부, 앞 끼니와 장르 겹침, 그날 정기 휴일) */
     private StopCandidatesResponseDto toCandidatesResponse(Target target, Search search) {
         Set<String> previousMeal = target.stop() != null ? previousMealGenres(target.latest(), target.stop())
