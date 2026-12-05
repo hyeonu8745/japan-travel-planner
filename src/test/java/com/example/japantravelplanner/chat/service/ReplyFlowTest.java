@@ -28,6 +28,22 @@ class ReplyFlowTest {
     }
 
     @Test
+    void 비행기_시각을_넣었으면_도착_출발_시각_질문은_빼고_다음_질문으로() {
+        // 12-05 화면 시험: 조건에 비행기 시각을 넣었는데 숙소 도착·출발 시각을 다시 물음
+        String departure = "첫날 11시쯤 숙소에 도착하셔서 짐을 맡기고 구경 후 점심을 드실 계획이군요. 일정에 이를 반영해 편안한 관광 코스를 마련할게요. "
+                + "혹시 마지막 날 출발하는 시각을 말씀해 주실 수 있으세요?";
+        String arrival = "초밥과 장어덮밥을 드시고 싶으시군요. 여행 일정에 이를 반영해 다양한 맛집을 추천하도록 하겠습니다. "
+                + "혹시 첫날 숙소에 도착하는 시각 이후에 일정이 어떻게 되는지 알고 계신가요?";
+        List<PreferenceConstraint> food = List.of(c(ConstraintCategory.FOOD_PREFER));
+
+        assertThat(ReplyFlow.dropTimeQuestion(departure, food, true))
+                .startsWith("첫날 11시쯤 숙소에 도착하셔서").doesNotContain("출발하는 시각").endsWith(ReplyFlow.MOBILITY_QUESTION);
+        assertThat(ReplyFlow.dropTimeQuestion(arrival, food, true)).doesNotContain("도착하는 시각").endsWith(ReplyFlow.MOBILITY_QUESTION);
+        assertThat(ReplyFlow.dropTimeQuestion(departure, food, false)).isEqualTo(departure);   // 비행기 시각이 없으면 물어도 된다
+        assertThat(ReplyFlow.dropTimeQuestion("걷는 양은 어떠세요?", food, true)).isEqualTo("걷는 양은 어떠세요?");
+    }
+
+    @Test
     void 이동을_알면_가고_싶은_곳을_묻고_그것도_알면_마지막_질문() {
         String reply = "알겠어요. 어떤 분위기를 좋아하세요?";
 

@@ -231,6 +231,9 @@ public class ChatService {
 
         // ③-0 분위기는 묻지 않는다: AI 가 물어도 서버가 다음 질문으로 바꾼다 (12-02)
         reply = ReplyFlow.dropMoodQuestion(reply, constraints);
+        // ③-0-1 비행기 시각을 조건에 넣었으면 도착·출발 시각을 묻지 않는다 (12-05)
+        reply = ReplyFlow.dropTimeQuestion(reply, constraints,
+                trip.getArrivalFlightTime() != null || trip.getDepartureFlightTime() != null);
         // ③ 준비 전에는 답이 질문으로 끝나게 (AI 가 "잘 전달되었습니다!"처럼 대화를 끊지 않게)
         reply = ReplyFlow.keepGoing(reply, ready, result.userWantsGeneration());
 
@@ -375,11 +378,14 @@ public class ChatService {
 
     /** 여행 조건에 비행기 시각이 있으면 AI가 도착·출발 시각을 다시 묻지 않게 알려준다 */
     static String describeFlights(Trip trip) {
+        // 공항이 권역과 안 맞아 공항 정보를 못 찾아도 시각은 알린다 (12-05: 오사카·나고야 여행에서 출발 시각을 다시 물음)
         String arrival = trip.arrivalAirportInfo()
-                .map(a -> "도착 " + a.label() + " " + trip.getArrivalFlightTime()).orElse(null);
+                .map(a -> "도착 " + a.label() + " " + trip.getArrivalFlightTime())
+                .orElse(trip.getArrivalFlightTime() == null ? null : "도착 " + trip.getArrivalFlightTime());
         String departure = trip.departureAirportInfo()
                 .map(a -> "출발 " + a.label() + " " + trip.getDepartureFlightTime()
-                        + " (공항에는 " + a.beforeDepartureMinutes() / 60 + "시간 전 도착으로 계산)").orElse(null);
+                        + " (공항에는 " + a.beforeDepartureMinutes() / 60 + "시간 전 도착으로 계산)")
+                .orElse(trip.getDepartureFlightTime() == null ? null : "출발 " + trip.getDepartureFlightTime());
         if (arrival == null && departure == null) return "입력 안 함";
         return (arrival == null ? "도착 입력 안 함" : arrival) + " / " + (departure == null ? "출발 입력 안 함" : departure);
     }

@@ -44,13 +44,30 @@ final class ReplyFlow {
      *
      * @param constraints 이번 답까지 정리된 취향 (이동을 아직 모르면 걷는 양을 묻는다)
      */
+    /** 도착·출발 시각을 묻는 질문 (비행기 시각을 여행 조건에 넣었으면 묻지 않는다, 12-05) */
+    private static final Pattern TIME_QUESTION = Pattern.compile(
+            "(도착|출발|떠나|체크인|들어오|돌아가)[^?？]{0,25}(시각|시간|몇\\s*시)|(시각|시간|몇\\s*시)[^?？]{0,15}(도착|출발|떠나)");
+
+    /**
+     * 여행 조건에 비행기 시각이 있으면 AI 가 도착·출발 시각을 다시 물어도 그 질문을 지우고 다음 질문으로 (12-05:
+     * 첫날 도착·마지막 날 출발을 조건 화면에 넣었는데 "마지막 날 출발하는 시각을 말씀해 주실 수 있으세요?")
+     */
+    static String dropTimeQuestion(String reply, List<PreferenceConstraint> constraints, boolean flightsKnown) {
+        if (reply == null || !flightsKnown) return reply;
+        return dropQuestions(reply, constraints, TIME_QUESTION);
+    }
+
     static String dropMoodQuestion(String reply, List<PreferenceConstraint> constraints) {
+        return dropQuestions(reply, constraints, MOOD);
+    }
+
+    private static String dropQuestions(String reply, List<PreferenceConstraint> constraints, Pattern topic) {
         if (reply == null) return null;
         Matcher m = QUESTION.matcher(reply);
         StringBuilder sb = new StringBuilder();
         boolean dropped = false;
         while (m.find()) {
-            if (MOOD.matcher(m.group()).find()) {
+            if (topic.matcher(m.group()).find()) {
                 m.appendReplacement(sb, "");
                 dropped = true;
             }
