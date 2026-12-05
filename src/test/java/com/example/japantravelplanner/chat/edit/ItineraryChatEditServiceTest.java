@@ -285,6 +285,31 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
+    void 바꾸기_후보에_못_나오는_관광지도_이름으로_찾아_그곳으로_바꾸자고_한다() {
+        // 12-05 화면 시험: "3일차에 니조성 말고 후시미 이나리 신사" → 후보 기준 밖이라 근처 신사만 보여주던 것
+        aiSays(command("REPLACE", "D1-3", null, null, "후시미 이나리 신사"));
+        var museum = new AttractionCandidatesResponseDto.CandidateDto(32L, "東京国立博物館", List.of("박물관"), 4.5, 30000,
+                "주소", "台東区", "p", 35.72, 139.77, 90, new ItineraryResponseDto.TravelDto(LegMode.WALK, 6, 400, true),
+                20, true, true, null);
+        when(attractionEditService.candidates(USER_ID, TRIP_ID, 103L))
+                .thenReturn(new AttractionCandidatesResponseDto(103L, false, true, List.of(museum)));
+        var search = mock(com.example.japantravelplanner.place.PlaceSearchService.class);
+        when(search.search(any(), eq("후시미 이나리 신사"), eq("ATTRACTION"), anyInt())).thenReturn(List.of(
+                new com.example.japantravelplanner.place.PlaceItem("ATTRACTION", "OUR_DATA", 51L, null, "伏見稲荷大社", "후시미이나리",
+                        "KYOTO", "교토", "SHRINE", null, null, null, null, null, null, true, null, null, 34.967, 135.773)));
+        service.setPlaceSearch(search);
+
+        ChatReplyResponseDto ask = service.handle(USER_ID, TRIP_ID, "니조성 말고 후시미 이나리 신사 가고 싶어");
+        assertThat(ask.assistantMessage().content()).startsWith("DAY1 관광지: 上野恩賜公園 → 후시미이나리 (교토)");
+
+        remember(lastAssistant());
+        when(stopEditService.replacePlace(any(), any(), any(), any())).thenReturn(edited);
+        service.handle(USER_ID, TRIP_ID, "네");
+        verify(stopEditService).replacePlace(eq(USER_ID), eq(TRIP_ID), eq(103L),
+                argThat(r -> r.id() == 51L && "OUR_DATA".equals(r.source()) && "ATTRACTION".equals(r.kind())));
+    }
+
+    @Test
     void 이름_찾기는_한국어_이름과_끝의_종류_말을_빼고_맞춘다() {
         assertThat(ItineraryChatEditService.namesPlace("후시미 이나리 신사", "伏見稲荷大社", "후시미이나리", null)).isTrue();
         assertThat(ItineraryChatEditService.namesPlace("후시미 이나리", "伏見稲荷大社", "후시미 이나리 신사", null)).isTrue();

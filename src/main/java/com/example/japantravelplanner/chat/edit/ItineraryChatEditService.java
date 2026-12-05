@@ -439,6 +439,10 @@ public class ItineraryChatEditService {
                         options.add(new Scored(c.id(), false, c.name(), c.nameKo(),
                                 attractionDetail(c.labels(), c.travel(), c.fitsInDay()), true, false));
                     }
+                } else {
+                    // 후보에 못 나오는 곳 (이미 다른 날에 있음 · 그날 도시 밖 · 추천 후보 기준 밖, 12-05 후시미 이나리)
+                    Outcome elsewhere = replaceWithNamed(tripId, snapshot, stop, target);
+                    if (elsewhere != null) return elsewhere;
                 }
             }
         } else {
@@ -537,6 +541,50 @@ public class ItineraryChatEditService {
         }
         options.sort(Comparator.comparing(Scored::closed));
         return options;
+    }
+
+    /**
+     * 말한 관광지가 바꾸기 후보에 없을 때: 이미 일정의 다른 날에 있으면 그날에서 옮겨 오고 지금 곳을 빼자고 하고,
+     * 같은 날에 있으면 알려 주고, 일정에 없으면 우리 데이터에서 이름으로 찾아 그곳으로 바꾸자고 한다 (못 찾으면 null)
+     */
+    private Outcome replaceWithNamed(Long tripId, Snapshot snapshot, StopRef stop, String target) {
+        StopRef in = snapshot.refs().values().stream()
+                .filter(r -> r.type() == StopType.ATTRACTION && r != stop && namesPlace(target, r.name(), r.name(), null))
+                .findFirst().orElse(null);
+        if (in != null && in.day() == stop.day()) {
+            return Outcome.reply("'" + in.name() + "'은(는) 이미 DAY" + in.day() + " 일정에 있어요. '" + stop.name()
+                    + "'만 빼려면 \"" + stop.name() + " 빼줘\"라고 해 주세요.");
+        }
+        if (in != null) {
+            List<PendingEdit.Item> items = List.of(
+                    new PendingEdit.Item(PendingEdit.MOVE_DAY, in.day(), in.key(), stop.day(), stop.key(), null, null,
+                            "'" + in.name() + "' DAY" + in.day() + " → DAY" + stop.day()),
+                    new PendingEdit.Item(PendingEdit.DELETE, stop.day(), stop.key(), null, null, null, null,
+                            "DAY" + stop.day() + " '" + stop.name() + "' 빼기"));
+            PendingEdit pending = new PendingEdit(PendingEdit.BATCH, snapshot.version(), null, null, null, null, List.of(),
+                    null, null, null, null, items);
+            return Outcome.reply("'" + in.name() + "'은(는) 이미 DAY" + in.day() + " 일정에 있어요. DAY" + stop.day()
+                    + "로 옮기고 '" + stop.name() + "'은(는) 뺄까요?", pending);
+        }
+        if (placeSearch == null) return null;
+        String core = PLACE_SUFFIX.matcher(squeeze(target)).replaceFirst("");
+        List<com.example.japantravelplanner.place.PlaceItem> found = readTransaction.execute(st -> {
+            Trip trip = tripRepository.findById(tripId).orElse(null);
+            if (trip == null) return List.<com.example.japantravelplanner.place.PlaceItem>of();
+            List<com.example.japantravelplanner.place.PlaceItem> r = placeSearch.search(trip, target, PlaceItem_ATTRACTION, 3);
+            if (r.isEmpty() && core.length() >= 2) r = placeSearch.search(trip, core, PlaceItem_ATTRACTION, 3);
+            return r;
+        });
+        if (found == null || found.isEmpty()) return null;
+        var p = found.get(0);
+        String name = display(p.nameKo(), p.name());
+        PendingEdit.Item item = new PendingEdit.Item(PendingEdit.REPLACE_LINK, stop.day(), "A:" + p.id(), null, null, p.id(),
+                PlaceItem_ATTRACTION, name);
+        PendingEdit pending = new PendingEdit(PendingEdit.REPLACE_LINK, snapshot.version(), stop.stopId(), stop.day(),
+                null, null, List.of(), stop.name(), null, PlaceItem_ATTRACTION, null, List.of(item));
+        log.info("[ChatEdit] 이름으로 찾은 관광지로 바꾸기 제안 tripId={} {} → {}", tripId, stop.name(), p.name());
+        return Outcome.reply("DAY" + stop.day() + " " + stop.kindLabel() + ": " + stop.name() + " → " + name
+                + (p.cityLabel() == null ? "" : " (" + p.cityLabel() + ")") + "\n이렇게 바꿀까요?", pending);
     }
 
     /** "LUNCH" → 점심 (모르는 값이면 관광지) */
