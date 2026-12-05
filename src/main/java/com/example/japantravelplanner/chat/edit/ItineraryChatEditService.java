@@ -93,7 +93,9 @@ public class ItineraryChatEditService {
 
     private static final Pattern REF = Pattern.compile("D(\\d+)-(\\d+)");
     private static final Pattern YES = Pattern.compile(
-            "^(네|넵|예|응|어|좋아요?|좋습니다|그래요?|그렇게\\s*(해|하자|해\\s*줘|해\\s*주세요)|바꿔\\s*(줘|주세요)?|ㅇㅇ|ok|오케이)[\\s.!~]*$");
+            "^((네|넵|예|응|어|좋아요?|좋습니다|그래요?|그렇게\\s*(해|하자|해\\s*줘|해\\s*주세요)|바꿔\\s*(줘|주세요)?|ㅇㅇ|ok|오케이)"
+                    + "(\\s*(적용|진행)\\s*(해|해\\s*줘|해\\s*주세요|할게|하자|ㄱ)?)?"   // "ㅇㅇ 적용" (12-05 채점)
+                    + "|(적용|진행)\\s*(해|해\\s*줘|해\\s*주세요|할게|하자|ㄱ)?)[\\s.!~]*$");
     /**
      * "어 거기에 넣어줘", "응 그걸로 바꿔줘", "그렇게 해 주세요"처럼 대기 중인 변경을 하라는 말.
      * "어 거기에 넣어줘"를 AI가 같은 추가 요청으로 다시 읽어서 같은 질문을 되풀이했다
@@ -259,10 +261,14 @@ public class ItineraryChatEditService {
             command = new EditCommand("ONLY_LINK", null, null, day, null, null, null, "");
         }
         if (command == null) command = stayCommand(snapshot, content);
+        // "2일차랑 3일차 둘 다 10시 반에 출발할래": 출발 시각만이면 AI 없이 (서버 안내 "시각 맞추기는 못 해요"보다 먼저, 12-05 채점)
+        if (command == null && snapshot.pending() == null && content != null && !PLAN_EXTRA.matcher(content).find()) {
+            command = startOnly(snapshot, content);
+        }
         if (command == null) command = serverReply(snapshot, content);
         if (command == null) command = optimizeCommand(snapshot, content);
         if (command == null) command = onlyCommand(snapshot, content);
-        if (command == null) command = guard(snapshot, onlyGuard(snapshot, askAi(snapshot, content), content), content);
+        if (command == null) command = planGuard(snapshot, guard(snapshot, onlyGuard(snapshot, askAi(snapshot, content), content), content), content);
         return command;
     }
 
@@ -756,6 +762,10 @@ public class ItineraryChatEditService {
     static EditCommand guard(Snapshot snapshot, EditCommand command, String content) {
         if (command == null || content == null || notBlank(command.clarifyQuestion())) return command;
         String intent = String.valueOf(command.intent());
+        // "오사카성 빼고 오사카성은 꼭 남겨줘": 같은 말에 빼기와 남기기가 함께 → 되묻는다 (12-05 채점)
+        if ("DELETE".equals(intent) && KEEP_WORDS.matcher(content).find()) {
+            return clarify("빼실지 남기실지 헷갈려요. 뺄 곳과 남길 곳을 한 번 더 알려주세요.");
+        }
         if ("UNDO".equals(intent) && !UNDO_WORDS.matcher(content).find()) {
             return clarify("되돌리기를 원하시면 \"방금 거 취소\"라고 말씀해 주세요. 다른 걸 바꾸려면 날과 장소를 같이 알려주세요.");
         }
@@ -1432,6 +1442,95 @@ public class ItineraryChatEditService {
 
     // ===================== 그날 다시 짜기 (12-05) =====================
 
+    /** 비행기 시각·숙소 바꾸기·당일치기 도시 바꾸기는 여행 조건에서 (12-05 채점: PLAN 으로 읽고 장소를 지어냄) */
+    private static final Pattern TRIP_CONDITION_TALK = Pattern.compile(
+            "(비행기|항공편|귀국편|출국편).{0,12}(당겨|늦춰|미뤄|바뀌|바꿔|변경|앞당)|(에서|에)\\s*(잘래|잘게|자고|잘\\s*거|묵을|묵고|숙박)|숙소\\s*(바꿔|옮겨|변경)|당일치기\\s*(로|를)?\\s*(바꿔|변경|해\\s*줘)");
+    static final String TRIP_CONDITION_GUIDE = "비행기 시각·숙소·당일치기 도시는 채팅으로 바꾸지 않아요. 플래너의 [여행 조건]에서 바꾸면 "
+            + "일정이 그에 맞춰 다시 계산돼요.";
+    /** 출발 시각만 말한 말 ("2일차랑 3일차 둘 다 10시 반에 출발할래") */
+    private static final Pattern START_TALK = Pattern.compile("(출발|나갈|나가|나설|시작)");
+    /** 출발 시각 말고 다른 계획이 있는 말 (이런 말은 AI 가 그날 다시 짜기로 다 읽게) */
+    private static final Pattern PLAN_EXTRA = Pattern.compile("근처|짐|점심|저녁|쇼핑|카페|가서|가고|보고|놀|먹|만\\s|까지|도착|예약|비행기|공항");
+    private static final Pattern DAY_ALL = Pattern.compile("([1-9])\\s*(일\\s*차|일째|번째\\s*날)|(첫|둘|셋|넷|다섯)\\s*(째)?\\s*날");
+
+    /**
+     * AI 의 그날 다시 짜기 명령을 말과 맞춰 본다 (12-05 채점):
+     * - 여행 조건(비행기·숙소·당일치기 도시) 이야기면 안내만
+     * - 장소·동네·짐·끼니 장소는 사용자가 말한 것만 남긴다 (일정에 있는 이름을 지어 넣지 않게)
+     * - 출발 시각을 말했는데 AI 가 못 한다고 답하면 서버가 출발 시각 명령을 만든다
+     */
+    static EditCommand planGuard(Snapshot snapshot, EditCommand command, String content) {
+        if (command == null || content == null) return command;
+        String intent = String.valueOf(command.intent());
+        boolean asks = notBlank(command.clarifyQuestion());
+        if (TRIP_CONDITION_TALK.matcher(content).find() && !asks && !List.of("CONFIRM", "CANCEL", "CHOOSE", "UNDO").contains(intent)) {
+            return new EditCommand("OTHER", null, null, null, null, null, null, TRIP_CONDITION_GUIDE);
+        }
+        if ("OTHER".equals(intent) && !asks) {
+            EditCommand start = startOnly(snapshot, content);
+            return start != null ? start : command;
+        }
+        if (!"PLAN".equals(intent) || command.plan() == null) return command;
+        String said = squeeze(content);
+        boolean timeSaid = TIME.matcher(content).find();
+        List<EditCommand.DayPlan> kept = new ArrayList<>();
+        for (EditCommand.DayPlan pl : command.plan()) {
+            if (pl == null) continue;
+            // 말하지 않았는데 지금 일정에 있는 이름이면 AI 가 일정을 보고 옮겨 적은 것 → 뺀다 ("USJ" → "유니버설 스튜디오 재팬"처럼
+            // 말을 풀어 쓴 새 장소는 둔다)
+            List<String> places = pl.places() == null ? List.of() : pl.places().stream()
+                    .filter(x -> mentioned(said, x) || snapshot.refs().values().stream().noneMatch(r -> sameName(x, r.name())))
+                    .toList();
+            EditCommand.DayPlan fixed = new EditCommand.DayPlan(pl.day(), places, pl.only(),
+                    mentioned(said, pl.area()) ? pl.area() : null, timeSaid ? pl.start() : null,
+                    pl.lunch(), mentioned(said, pl.lunchPlace()) || isHotel(pl.lunchPlace()) ? pl.lunchPlace() : null, pl.lunchFood(),
+                    pl.dinner(), mentioned(said, pl.dinnerPlace()) || isHotel(pl.dinnerPlace()) ? pl.dinnerPlace() : null, pl.dinnerFood(),
+                    pl.wants(), mentioned(said, pl.luggage()) ? pl.luggage() : null, pl.note());
+            boolean empty = fixed.places().isEmpty() && fixed.area() == null && fixed.start() == null && fixed.luggage() == null
+                    && "KEEP".equals(mode(fixed.lunch())) && "KEEP".equals(mode(fixed.dinner()))
+                    && (fixed.wants() == null || fixed.wants().isEmpty()) && !notBlank(fixed.note());
+            if (!empty) kept.add(fixed);
+        }
+        if (kept.isEmpty()) {
+            return clarify("어떻게 바꿀지 정확히 모르겠어요. 예: \"3일차는 지브리 파크에서 놀고 저녁은 나고야역 근처\", "
+                    + "\"2일차는 11시에 출발\"처럼 날과 하고 싶은 것을 같이 말씀해 주세요.");
+        }
+        return new EditCommand("PLAN", null, null, null, null, null, null, null, "", null, kept);
+    }
+
+    /** 사용자가 이 이름을 말했는지 (띄어쓰기 무시, 끝의 "역·근처·신사" 같은 말은 떼고 2자 이상) */
+    static boolean mentioned(String saidSqueezed, String name) {
+        if (name == null || name.isBlank()) return false;
+        String n = squeeze(name);
+        if (saidSqueezed.contains(n)) return true;
+        String core = PLACE_SUFFIX.matcher(n.replaceAll("(역|근처|주변|쪽)$", "")).replaceFirst("");
+        return core.length() >= 2 && saidSqueezed.contains(core);
+    }
+
+    private static boolean isHotel(String place) {
+        return place != null && HOTEL_WORDS.matcher(place).find();
+    }
+
+    /** "2일차랑 3일차 둘 다 10시 반에 출발할래" → 날마다 출발 시각만 바꾸는 PLAN (날·시각·출발 말이 다 있을 때만) */
+    static EditCommand startOnly(Snapshot snapshot, String content) {
+        if (!START_TALK.matcher(content).find()) return null;
+        Matcher tm = TIME.matcher(content);
+        if (!tm.find()) return null;
+        String time = tm.group();
+        List<Integer> days = new ArrayList<>();
+        Matcher dm = DAY_ALL.matcher(content);
+        List<String> korean = List.of("첫", "둘", "셋", "넷", "다섯");
+        while (dm.find()) {
+            int d = dm.group(1) != null ? Integer.parseInt(dm.group(1)) : korean.indexOf(dm.group(3)) + 1;
+            if (snapshot.day(d) != null && !days.contains(d)) days.add(d);
+        }
+        if (days.isEmpty() || minutesOf(time) == null) return null;
+        String start = (content.contains("오후") ? "오후 " : "") + time;
+        List<EditCommand.DayPlan> plans = days.stream().map(d -> new EditCommand.DayPlan(d, List.of(), null, null, start,
+                "KEEP", null, null, "KEEP", null, null, List.of(), null, null)).toList();
+        return new EditCommand("PLAN", null, null, null, null, null, null, null, "", null, plans);
+    }
+
     static final String PLAN_START = "PLAN_START";
     /** 끝 시각을 넘기면 뒤쪽 관광지부터 빼기 (afterKey 칸에 남길 관광지 id 들, 쉼표) */
     static final String PLAN_TRIM = "PLAN_TRIM";
@@ -1450,6 +1549,7 @@ public class ItineraryChatEditService {
     /** 같은 이름 역을 찾을 때 그날 출발 지점에서 이 안의 것만 */
     static final double STATION_MAX_METERS = 60_000;
     private static final Pattern TIME = Pattern.compile("(\\d{1,2})\\s*[:시]\\s*(\\d{1,2})?\\s*(분|반)?");
+    private static final Pattern KEEP_WORDS = Pattern.compile("(꼭|반드시)\\s*(남겨|둬|두고|놔)");
     private static final Pattern HOTEL_WORDS = Pattern.compile("숙소|호텔|료칸|게스트하우스");
     private static final Pattern SHOPPING_WORDS = Pattern.compile("쇼핑|아울렛|기념품|백화점|쇼핑몰");
     private static final Pattern CAFE_WORDS = Pattern.compile("카페|디저트|커피");

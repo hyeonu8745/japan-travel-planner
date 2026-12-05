@@ -1123,6 +1123,56 @@ class ItineraryChatEditServiceTest {
     }
 
     @Test
+    void 십이월_오일_실제_AI_채점에서_틀린_6문장은_서버_검사로_바로잡는다() throws Exception {
+        // 12-05 PC 채점(179문장 중 173)에서 틀린 AI 답을 그대로 넣어 본다
+        java.util.Map<String, String> ai = new java.util.LinkedHashMap<>();
+        ai.put("TC-046", command("MOVE", "D1-1", "D2-7", 2, null));
+        ai.put("TC-106", planJson(2, "\"니조성\",\"우에노 공원\",\"교토 타워\",\"기요미즈데라\",\"지브리 파크\"", "가와라마치", null));
+        ai.put("TC-107", command("MOVE", "D1-1", "START", 3, null));
+        ai.put("TC-108", planJson(4, "\"도톤보리\",\"기온\",\"레고랜드\"", "난바", "14:00"));
+        ai.put("TC-155", command("DELETE", "D3-3", null, 3, null));
+        ai.put("TC-207", """
+                {"intent":"OTHER","stop_ref":null,"after_ref":null,"day":null,"target":null,"choice_index":null,
+                 "clarify_question":null,"reply":"특정 시각에 맞추거나 시각을 고정하는 건 아직 못 해요."}""");
+        StringBuilder bad = new StringBuilder();
+        for (ChatEvalSet.Case c : ChatEvalSet.load()) {
+            if (!ai.containsKey(c.id())) continue;
+            aiSays(ai.get(c.id()));
+            var snapshot = ChatEvalSet.snapshot(c.context());
+            EditCommand cmd = service.interpret(snapshot, c.utterance());
+            ChatEvalSet.Verdict v = ChatEvalSet.grade(c, cmd, snapshot.pending() != null);
+            if (!"PASS".equals(v.grade())) bad.append(c.id()).append(' ').append(v.got()).append(' ').append(v.reason()).append('\n');
+        }
+        assertThat(bad.toString()).isEmpty();
+    }
+
+    @Test
+    void 그날_다시_짜기의_장소는_말한_것만_남기고_말하지_않은_일정_이름은_뺀다() {
+        var snap = ChatEvalSet.snapshot("base");
+        EditCommand ai = new EditCommand("PLAN", null, null, null, null, null, null, null, "", null, List.of(
+                new EditCommand.DayPlan(3, List.of("USJ", "오사카성"), true, "도톤보리", "10:00", "KEEP", null, null,
+                        "CHANGE", "난바역", null, List.of(), "난바역", null)));
+        EditCommand fixed = ItineraryChatEditService.planGuard(snap, ai, "3일차는 USJ 가서 놀고 저녁은 난바역 근처");
+        var day = fixed.plan().get(0);
+        assertThat(day.places()).containsExactly("USJ");            // 오사카성은 일정에서 옮겨 적은 것
+        assertThat(day.area()).isNull();                            // 도톤보리는 말하지 않음
+        assertThat(day.start()).isNull();                           // 시각을 말하지 않음
+        assertThat(day.dinnerPlace()).isEqualTo("난바역");
+        assertThat(day.luggage()).isEqualTo("난바역");               // 말에 있는 이름
+        assertThat(ItineraryChatEditService.quickCommand("ㅇㅇ 적용", new PendingEdit(PendingEdit.DELETE, 3, 101L, 1, null, null,
+                List.of(), "센소지")).intent()).isEqualTo("CONFIRM");
+    }
+
+    private static String planJson(int day, String places, String area, String start) {
+        return """
+                {"intent":"PLAN","stop_ref":null,"after_ref":null,"day":null,"target":null,"slot":null,"choice_index":null,
+                 "clarify_question":null,"reply":"","more":[],
+                 "plan":[{"day":%d,"places":[%s],"only":null,"area":%s,"start":%s,"lunch":"KEEP","lunch_place":null,
+                          "lunch_food":null,"dinner":"KEEP","dinner_place":null,"dinner_food":null,"wants":[],"luggage":null,"note":null}]}"""
+                .formatted(day, places, q(area), q(start));
+    }
+
+    @Test
     void 채점에서_찾은_말들은_서버가_먼저_알아듣고_평범한_수정은_막지_않는다() {
         var snap = ChatEvalSet.snapshot("base");
         // 머무는 시간
