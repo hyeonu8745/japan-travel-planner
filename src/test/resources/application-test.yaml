@@ -1,0 +1,8 @@
+# 보안 통합 테스트 전용 프로필 (12-05). 개발 DB(japan_travel)와 따로 쓰는 빈 DB: japan_travel_test
+# 처음 한 번 만들기 (cmd, docker 의 PostgreSQL):  docker exec -it japan-travel-db createdb -U postgres japan_travel_test
+# 빈 DB 라서 Flyway 가 V1(구조) 부터 끝까지 만든다. 테스트가 만든 계정·여행은 이 DB 에만 남는다
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:postgresql://localhost:5432/japan_travel_test}
+  flyway:
+    baseline-on-migrate: false
