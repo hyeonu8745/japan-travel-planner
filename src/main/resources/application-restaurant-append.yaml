@@ -1,0 +1,4 @@
+# 식당·관광지 더하기 전용 (RestaurantAppendRunner, 12-04). 웹 서버를 띄우지 않고, 끝나면 종료한다 (켜 둔 서버와 포트가 겹치지 않게)
+spring:
+  main:
+    web-application-type: none
